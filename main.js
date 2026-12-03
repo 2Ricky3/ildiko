@@ -1143,15 +1143,83 @@
   }
 
   function beePath(pathT) {
-    // A lazy figure-eight that wanders over the stage.
-    const u = pathT * 0.22;
-    const localX = Math.sin(u) * 0.42 * viewUnit;
-    const localY = Math.sin(u * 2) * 0.28 * viewUnit - viewUnit * 0.08;
-    const dx = Math.cos(u) * 0.42;
+    // A soft garden path: slow loops with a little hover, not frantic zigzags.
+    const u = pathT * 0.16;
+    const breathe = 0.92 + 0.08 * Math.sin(pathT * 0.7);
+    const localX =
+      (Math.sin(u) * 0.38 + Math.sin(u * 0.37 + 0.6) * 0.1) * viewUnit * breathe;
+    const localY =
+      (Math.sin(u * 2) * 0.18 + Math.cos(u * 0.55) * 0.08) * viewUnit - viewUnit * 0.06;
+    const dx = Math.cos(u) * 0.38 + Math.cos(u * 0.37 + 0.6) * 0.04;
     return {
       x: viewCx + localX,
       y: viewCy + localY,
       facing: dx >= 0 ? 1 : -1,
+    };
+  }
+
+  function lerpAngle(a, b, t) {
+    let d = ((b - a + Math.PI) % TAU) - Math.PI;
+    if (d < -Math.PI) d += TAU;
+    return a + d * t;
+  }
+
+  // Shared "real bee" motion: curved wander on a short leash around a home bloom.
+  function stepNaturalBee(b, dt) {
+    b.t = (b.t || 0) + dt;
+    b.wing += dt * (b.wingV || 20);
+
+    // Heading drifts through layered slow waves — like searching flowers.
+    const turn =
+      Math.sin(b.t * b.w1) * b.a1 +
+      Math.sin(b.t * b.w2 + 1.3) * b.a2 +
+      Math.sin(b.t * b.w3 + 2.8) * b.a3;
+    b.heading += turn * dt;
+
+    // Occasional pause / hover over a bloom.
+    const hover = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(b.t * b.pulse));
+    const speed = b.cruise * hover;
+
+    const hx = b.homeX - b.x;
+    const hy = b.homeY - b.y;
+    const dist = Math.hypot(hx, hy);
+    if (dist > b.leash * 0.65) {
+      b.heading = lerpAngle(b.heading, Math.atan2(hy, hx), clamp(0.015 + (dist / b.leash) * 0.04, 0, 0.08));
+    }
+
+    b.vx = Math.cos(b.heading) * speed;
+    b.vy = Math.sin(b.heading) * speed * 0.7;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    // Tiny vertical bob while "inspecting" a flower.
+    b.y += Math.sin(b.t * 3.2 + b.bob) * 4 * dt * 18;
+    if (Math.abs(b.vx) > 6) b.facing = b.vx >= 0 ? 1 : -1;
+  }
+
+  function makeNaturalBee(x, y, homeX, homeY, scale) {
+    return {
+      x,
+      y,
+      homeX,
+      homeY,
+      heading: Math.random() * TAU,
+      facing: Math.random() < 0.5 ? 1 : -1,
+      wing: Math.random() * TAU,
+      wingV: 14 + Math.random() * 10,
+      scale,
+      t: Math.random() * 20,
+      bob: Math.random() * TAU,
+      cruise: 28 + Math.random() * 42,
+      pulse: 0.35 + Math.random() * 0.55,
+      leash: 50 + Math.random() * 90,
+      w1: 0.55 + Math.random() * 0.45,
+      w2: 1.1 + Math.random() * 0.7,
+      w3: 1.8 + Math.random() * 0.9,
+      a1: 0.55 + Math.random() * 0.5,
+      a2: 0.25 + Math.random() * 0.35,
+      a3: 0.12 + Math.random() * 0.2,
+      vx: 0,
+      vy: 0,
     };
   }
 
@@ -1553,21 +1621,23 @@
     const rect = titleEl.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const count = reduceMotion ? 10 : smallScreen ? 18 : 28;
+    const count = reduceMotion ? 10 : smallScreen ? 16 : 24;
     titleBees.length = 0;
     for (let i = 0; i < count; i++) {
-      titleBees.push({
-        angle: (i / count) * TAU,
-        radius: 48 + Math.random() * Math.max(70, rect.width * 0.55),
-        speed: 0.35 + Math.random() * 0.75,
-        cx,
-        cy: cy + 8,
-        facing: 1,
-        wing: Math.random() * TAU,
-        wingV: 16 + Math.random() * 18,
-        scale: 0.35 + Math.random() * 0.35,
-        bob: Math.random() * TAU,
-      });
+      const slot = (i / count) * TAU;
+      const hx = cx + Math.cos(slot) * Math.min(110, rect.width * 0.4);
+      const hy = cy + Math.sin(slot * 2) * 16;
+      const bee = makeNaturalBee(
+        hx + (Math.random() - 0.5) * 20,
+        hy + (Math.random() - 0.5) * 16,
+        hx,
+        hy,
+        0.32 + Math.random() * 0.32
+      );
+      bee.slot = slot;
+      bee.cruise = 18 + Math.random() * 28;
+      bee.leash = 28 + Math.random() * 36;
+      titleBees.push(bee);
     }
   }
 
@@ -2045,16 +2115,10 @@
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       for (const b of titleBees) {
-        b.cx = cx;
-        b.cy = cy + 6;
-        b.angle += b.speed * dt;
-        b.wing += dt * b.wingV;
-        b.bob += dt * 3;
-        const x = b.cx + Math.cos(b.angle) * b.radius;
-        const y = b.cy + Math.sin(b.angle) * b.radius * 0.42 + Math.sin(b.bob) * 6;
-        b.x = x;
-        b.y = y;
-        b.facing = Math.cos(b.angle) >= 0 ? 1 : -1;
+        b.homeX = cx + Math.cos(b.slot) * Math.min(120, rect.width * 0.42);
+        b.homeY = cy + Math.sin(b.slot * 2) * 18;
+        b.leash = 36 + (b.slot % 1) * 40;
+        stepNaturalBee(b, dt);
       }
     }
 
@@ -2114,23 +2178,32 @@
     document.body.classList.add('bee-storm');
     beeStormHotspot.disabled = true;
 
-    const count = reduceMotion ? 60 : smallScreen ? 110 : 180;
+    // A few "flower patches" so bees forage instead of teleporting around.
+    const patches = [];
+    const patchCount = smallScreen ? 5 : 8;
+    for (let i = 0; i < patchCount; i++) {
+      patches.push({
+        x: viewW * (0.12 + 0.76 * ((i + 0.5) / patchCount)) + (Math.random() - 0.5) * viewW * 0.08,
+        y: viewH * (0.22 + 0.55 * Math.random()),
+      });
+    }
+
+    const count = reduceMotion ? 50 : smallScreen ? 85 : 130;
     beeStorm.length = 0;
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * TAU;
-      const speed = 30 + Math.random() * 180;
-      beeStorm.push({
-        x: Math.random() * viewW,
-        y: Math.random() * viewH,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed,
-        facing: Math.random() < 0.5 ? 1 : -1,
-        wing: Math.random() * TAU,
-        wingV: 16 + Math.random() * 22,
-        scale: 0.3 + Math.random() * 1.05,
-        bob: Math.random() * TAU,
-        spin: 0.2 + Math.random() * 0.9,
-      });
+      const patch = patches[i % patches.length];
+      const bee = makeNaturalBee(
+        patch.x + (Math.random() - 0.5) * 70,
+        patch.y + (Math.random() - 0.5) * 50,
+        patch.x,
+        patch.y,
+        0.35 + Math.random() * 0.85
+      );
+      bee.cruise = 22 + Math.random() * 38;
+      bee.leash = 55 + Math.random() * 85;
+      bee.patch = patch;
+      bee.rehomeIn = 2.5 + Math.random() * 5;
+      beeStorm.push(bee);
     }
   }
 
@@ -2145,19 +2218,21 @@
     if (!beeStormActive) return;
     beeStormTimer += dt;
     for (const b of beeStorm) {
-      b.wing += dt * b.wingV;
-      b.bob += dt * b.spin;
-      b.vx += Math.sin(b.bob) * 18 * dt;
-      b.vy += Math.cos(b.bob * 0.7) * 18 * dt;
-      b.vx = clamp(b.vx, -220, 220);
-      b.vy = clamp(b.vy, -220, 220);
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      if (b.x < -40) b.x = viewW + 20;
-      if (b.x > viewW + 40) b.x = -20;
-      if (b.y < -40) b.y = viewH + 20;
-      if (b.y > viewH + 40) b.y = -20;
-      if (Math.abs(b.vx) > 12) b.facing = b.vx >= 0 ? 1 : -1;
+      b.rehomeIn -= dt;
+      // Now and then drift to a neighbouring bloom, like a real forager.
+      if (b.rehomeIn <= 0) {
+        const other = beeStorm[(Math.random() * beeStorm.length) | 0];
+        if (other && other.patch) {
+          b.homeX = other.patch.x + (Math.random() - 0.5) * 40;
+          b.homeY = other.patch.y + (Math.random() - 0.5) * 30;
+          b.patch = other.patch;
+        }
+        b.rehomeIn = 2.8 + Math.random() * 5.5;
+      }
+      stepNaturalBee(b, dt);
+      // Keep them gently on-screen without hard wraps that feel random.
+      b.x = clamp(b.x, 20, viewW - 20);
+      b.y = clamp(b.y, 20, viewH - 20);
     }
     if (beeStormTimer >= BEE_STORM_SECONDS) endBeeStorm();
   }
