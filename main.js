@@ -935,6 +935,9 @@
 
   const beeBtn = document.getElementById('bee');
   const titleEl = document.getElementById('title');
+  const missDialog = document.getElementById('miss-dialog');
+  const missYes = document.getElementById('miss-yes');
+  const missNo = document.getElementById('miss-no');
   const bee = {
     x: 0,
     y: 0,
@@ -1167,7 +1170,8 @@
           'A slowly turning ring made of numbers, with a diamond of flower numbers on top'
         );
       } else {
-        titleEl.innerHTML = 'I miss you, <em>Ildiko</em>';
+        titleEl.innerHTML =
+          'I miss you, <em><button type="button" class="name-btn" id="name-btn">Ildiko</button></em>';
         document.title = 'I miss you, Ildiko';
         stage.setAttribute(
           'aria-label',
@@ -1195,6 +1199,65 @@
       toRing ? 'Click the bee to bring the bouquet back' : 'Click the bee'
     );
     setTitleForState(toRing);
+  }
+
+  function resetMissDialog() {
+    missNo.textContent = 'no';
+    missNo.classList.remove('is-yes');
+    missNo.setAttribute('aria-label', 'no');
+  }
+
+  function closeMissDialog() {
+    if (missDialog.open) missDialog.close();
+    resetMissDialog();
+  }
+
+  function openMissDialog() {
+    // Only when the name is on screen (bouquet title), not "see you soon".
+    if (!titleEl.querySelector('.name-btn')) return;
+    resetMissDialog();
+    if (typeof missDialog.showModal === 'function') missDialog.showModal();
+    else missDialog.setAttribute('open', '');
+    missYes.focus();
+  }
+
+  function answerMissYes() {
+    closeMissDialog();
+  }
+
+  function bindMissPrompt() {
+    titleEl.addEventListener('click', (ev) => {
+      const name = ev.target.closest('.name-btn');
+      if (!name) return;
+      ev.preventDefault();
+      openMissDialog();
+    });
+
+    missYes.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      answerMissYes();
+    });
+
+    // Clicking "no" quietly turns it into another "yes".
+    missNo.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (missNo.classList.contains('is-yes')) {
+        answerMissYes();
+        return;
+      }
+      missNo.textContent = 'yes';
+      missNo.classList.add('is-yes');
+      missNo.setAttribute('aria-label', 'yes');
+    });
+
+    missDialog.addEventListener('cancel', (ev) => {
+      // Esc still dismisses, and resets the trick for next time.
+      resetMissDialog();
+    });
+
+    missDialog.addEventListener('click', (ev) => {
+      if (ev.target === missDialog) closeMissDialog();
+    });
   }
 
   function bindBee() {
@@ -1588,6 +1651,7 @@
     });
     bindDrag();
     bindBee();
+    bindMissPrompt();
 
     startTime = performance.now();
     lastFrame = startTime;

@@ -117,13 +117,117 @@ h1.is-changing {
 
 h1 em {
   font-style: inherit;
+  /* Italic overhang of the last glyph is clipped by background-clip without this. */
+  padding-right: 0.12em;
+  margin-right: -0.12em;
+}
+
+.name-btn {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
   background: linear-gradient(100deg, #ffd9c7 0%, #ff9db5 45%, #ff6f91 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  /* Italic overhang of the last glyph is clipped by background-clip without this. */
-  padding-right: 0.12em;
-  margin-right: -0.12em;
+  font: inherit;
+  font-style: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.name-btn:focus-visible {
+  outline: 2px dashed var(--rose);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+
+/* Soft prompt when someone taps the name. */
+.miss-dialog {
+  width: min(92vw, 22rem);
+  margin: auto;
+  padding: 1.55rem 1.4rem 1.35rem;
+  border: 1px solid rgba(255, 173, 196, 0.22);
+  border-radius: 1.1rem;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(90, 28, 56, 0.55), transparent 70%),
+    #160b12;
+  color: var(--ink);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+  font-family: var(--serif);
+}
+
+.miss-dialog::backdrop {
+  background: rgba(6, 2, 5, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.miss-dialog[open] {
+  animation: miss-in 280ms ease-out;
+}
+
+.miss-dialog__question {
+  margin: 0 0 1.15rem;
+  font-style: italic;
+  font-weight: 500;
+  font-size: clamp(1.55rem, 5vw, 2rem);
+  line-height: 1.15;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.miss-dialog__actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.7rem;
+}
+
+.miss-dialog__btn {
+  appearance: none;
+  min-width: 5.4rem;
+  padding: 0.55rem 1.15rem 0.6rem;
+  border: 1px solid rgba(255, 173, 196, 0.28);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 1.15rem;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.miss-dialog__btn:hover {
+  transform: translateY(-1px);
+}
+
+.miss-dialog__btn--yes,
+.miss-dialog__btn--no.is-yes {
+  background: linear-gradient(100deg, #ff9db5, #ff6f91);
+  border-color: transparent;
+  color: #2a0f18;
+}
+
+.miss-dialog__btn--no:not(.is-yes) {
+  color: var(--muted);
+}
+
+.miss-dialog__btn:focus-visible {
+  outline: 2px dashed var(--rose);
+  outline-offset: 3px;
+}
+
+@keyframes miss-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .stage {

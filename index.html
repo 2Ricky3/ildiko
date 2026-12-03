@@ -18,10 +18,18 @@
 
   <main>
     <header class="title-block">
-      <h1 id="title" aria-live="polite">I miss you, <em>Ildiko</em></h1>
+      <h1 id="title" aria-live="polite">I miss you, <em><button type="button" class="name-btn" id="name-btn">Ildiko</button></em></h1>
     </header>
 
     <div class="stage" id="stage" role="img" aria-label="A slowly turning bouquet of flowers made entirely of spinning numbers"></div>
+
+    <dialog class="miss-dialog" id="miss-dialog" aria-labelledby="miss-question">
+      <p class="miss-dialog__question" id="miss-question">do you miss me?</p>
+      <div class="miss-dialog__actions">
+        <button type="button" class="miss-dialog__btn miss-dialog__btn--yes" id="miss-yes">yes</button>
+        <button type="button" class="miss-dialog__btn miss-dialog__btn--no" id="miss-no">no</button>
+      </div>
+    </dialog>
 
     <section class="count-block" aria-label="Countdown to 13 December 2026">
       <p class="kicker" id="kicker">Counting every second until 13 December 2026</p>
