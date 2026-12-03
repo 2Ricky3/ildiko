@@ -49,6 +49,10 @@
     return c * c * (3 - 2 * c);
   };
   const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+  const easeInOutCubic = (t) => {
+    const c = clamp(t);
+    return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+  };
 
   // Every number spins about its own upright axis, like a two-sided sign:
   // its width swings through cos(angle) and it reads correctly from both faces.
@@ -155,6 +159,10 @@
       ox: origin[0],
       oy: origin[1],
       oz: origin[2],
+      // Ring destinations filled after the bouquet is built.
+      tx: pos[0],
+      ty: pos[1],
+      tz: pos[2],
       size: opt.size * SIZE_BOOST * rr(0.86, 1.14),
       row: rowFor(opt.ramp, opt.shade),
       digit: (rand() * 10) | 0,
@@ -168,6 +176,7 @@
       phase: opt.phase || 0,
       free: false,
       loose: !!opt.loose,
+      role: opt.role || 'flower',
       lod: rand(),
     });
   }
@@ -301,6 +310,7 @@
             delay: 1.15 + order * 0.07 + frac * 0.7,
             breath: 0.035,
             phase,
+            role: 'flower',
           }
         );
       },
@@ -339,6 +349,7 @@
         ramp: 'green',
         shade: rr(0.15, 0.6),
         delay: ((pos[1] - yMin) / yRange) * 0.9,
+        role: 'stem',
       });
     }
 
@@ -352,6 +363,7 @@
         ramp: 'green',
         shade: rr(0.2, 0.7),
         delay: ((pos[1] - yMin) / yRange) * 0.9,
+        role: 'stem',
       });
     }
   }
@@ -384,6 +396,7 @@
             ramp: 'green',
             shade: 0.18 + 0.45 * u + (k === 0 ? 0.3 : 0) + rr(-0.06, 0.06),
             delay: 0.7 + u * 0.6,
+            role: 'leaf',
           }
         );
       }
@@ -408,13 +421,14 @@
           shade: 0.38 + 0.42 * t + 0.2 * Math.sin(7 * theta) + rr(-0.06, 0.06),
           delay: 0.5 + t * 0.6,
           alpha: 0.9,
+          role: 'paper',
         });
       }
     }
   }
 
   function addRibbon() {
-    const opt = (shade) => ({ size: 0.066, ramp: 'gold', shade, delay: 0.95 + rand() * 0.3 });
+    const opt = (shade) => ({ size: 0.066, ramp: 'gold', shade, delay: 0.95 + rand() * 0.3, role: 'ribbon' });
 
     // The band around the stems.
     const perRing = Math.round(20 * Math.sqrt(DENSITY));
@@ -482,6 +496,7 @@
           delay,
           alpha: 0.9,
           loose: true,
+          role: 'sprig',
         });
       }
     }
@@ -500,6 +515,9 @@
         ox: 0,
         oy: 0,
         oz: 0,
+        tx: Math.cos(a) * r,
+        ty: 0,
+        tz: Math.sin(a) * r,
         size: rr(0.05, 0.085) * SIZE_BOOST,
         row: rowFor(rand() < 0.5 ? 'pink' : 'blush', rr(0.4, 1)),
         digit: (rand() * 10) | 0,
@@ -513,6 +531,8 @@
         phase: rr(0, 3),
         speed: rr(0.04, 0.11),
         free: true,
+        loose: false,
+        role: 'drift',
         lod: rand(),
       });
     }
@@ -575,6 +595,109 @@
     addDrift();
   }
 
+  // Map every particle to a point on a ring band, or into a flower diamond on top.
+  function assignRingTargets() {
+    const band = [];
+    const gem = [];
+    for (const p of particles) {
+      if (p.role === 'flower' || p.role === 'sprig') gem.push(p);
+      else band.push(p);
+    }
+
+    // Shuffle so neighbouring bouquet particles do not clump on the ring.
+    const scramble = mulberry32(413);
+    for (let i = band.length - 1; i > 0; i--) {
+      const j = (scramble() * (i + 1)) | 0;
+      [band[i], band[j]] = [band[j], band[i]];
+    }
+    for (let i = gem.length - 1; i > 0; i--) {
+      const j = (scramble() * (i + 1)) | 0;
+      [gem[i], gem[j]] = [gem[j], gem[i]];
+    }
+
+    // Band: a torus standing in the XY plane, facing the camera.
+    const R = 0.92;
+    const tube = 0.13;
+    for (let i = 0; i < band.length; i++) {
+      const p = band[i];
+      const u = (i + 0.5) / band.length;
+      const theta = u * TAU;
+      const phi = i * GOLDEN;
+      const tr = tube * (0.55 + 0.45 * ((scramble() + scramble()) * 0.5));
+      const cx = Math.cos(theta) * R;
+      const cy = Math.sin(theta) * R;
+      p.tx = cx + Math.cos(theta) * Math.cos(phi) * tr;
+      p.ty = cy + Math.sin(theta) * Math.cos(phi) * tr;
+      p.tz = Math.sin(phi) * tr;
+      p.breath = 0.012;
+      if (p.free) {
+        p.free = false;
+        p.ox = p.x;
+        p.oy = p.y;
+        p.oz = p.z;
+        p.alpha = Math.max(p.alpha, 0.55);
+      }
+    }
+
+    // Diamond: a faceted brilliant sitting on the crest of the band.
+    // Built from the flower particles so the gem is literally flowers.
+    const tip = [0, R + 0.02, 0];
+    const tableY = tip[1] + 0.48;
+    const girdleY = tip[1] + 0.2;
+    const culetY = tip[1] - 0.04;
+    const tableR = 0.09;
+    const girdleR = 0.3;
+    const facets = 8;
+
+    for (let i = 0; i < gem.length; i++) {
+      const p = gem[i];
+      const u = (i + 0.5) / gem.length;
+      let pos;
+
+      if (u < 0.22) {
+        // Table: flat top face.
+        const f = u / 0.22;
+        const a = i * GOLDEN;
+        const r = tableR * Math.sqrt(f);
+        pos = [Math.cos(a) * r, tableY + rr(-0.01, 0.01), Math.sin(a) * r * 0.55];
+      } else if (u < 0.55) {
+        // Crown facets: table down to the girdle.
+        const f = (u - 0.22) / 0.33;
+        const face = i % facets;
+        const a0 = (face / facets) * TAU;
+        const a1 = ((face + 1) / facets) * TAU;
+        const a = lerp(a0, a1, (scramble() * 0.7 + 0.15));
+        const r = lerp(tableR, girdleR, f);
+        const y = lerp(tableY, girdleY, f);
+        pos = [Math.cos(a) * r, y, Math.sin(a) * r * 0.55];
+      } else if (u < 0.88) {
+        // Pavilion: girdle down toward the culet, nestled into the band.
+        const f = (u - 0.55) / 0.33;
+        const face = i % facets;
+        const a0 = (face / facets) * TAU + TAU / (facets * 2);
+        const a1 = ((face + 1) / facets) * TAU + TAU / (facets * 2);
+        const a = lerp(a0, a1, (scramble() * 0.7 + 0.15));
+        const r = girdleR * (1 - f) * (1 - f * 0.15);
+        const y = lerp(girdleY, culetY, f);
+        pos = [Math.cos(a) * r, y, Math.sin(a) * r * 0.55];
+      } else {
+        // Prongs: short arcs of flower-numbers gripping the girdle.
+        const f = (u - 0.88) / 0.12;
+        const prong = i % 4;
+        const a = (prong / 4) * TAU + Math.PI / 4;
+        const lift = girdleY + 0.02 + f * 0.1;
+        const r = girdleR * (0.92 + 0.08 * Math.sin(f * Math.PI));
+        pos = [Math.cos(a) * r, lift, Math.sin(a) * r * 0.55];
+      }
+
+      p.tx = pos[0] + rr(-0.008, 0.008);
+      p.ty = pos[1] + rr(-0.008, 0.008);
+      p.tz = pos[2] + rr(-0.008, 0.008);
+      p.breath = 0.018;
+      p.loose = false;
+    }
+  }
+
   /* ------------------------------------------------------------------ *
    * Bouquet rendering
    * ------------------------------------------------------------------ */
@@ -621,11 +744,24 @@
   let dragging = false;
   let lastDragX = 0;
   let lastDragT = 0;
+  let pointerMoved = 0;
+
+  // 0 = bouquet, 1 = fully a ring. Filled when the bee is clicked.
+  let morph = 0;
+  let morphing = false;
+  let morphStart = 0;
+  const MORPH_SECONDS = reduceMotion ? 0.01 : 2.8;
 
   // Sheds a share of the particles if the device cannot keep up.
   let lodLimit = 1;
   let frameCount = 0;
   let frameTimeSum = 0;
+
+  // Camera framing lerps from the bouquet bounds toward the ring bounds.
+  const ringBounds = { radius: 1.2, top: 1.55, bottom: -1.05 };
+  let viewUnit = 100;
+  let viewCx = 0;
+  let viewCy = 0;
 
   function resizeCanvas() {
     dpr = Math.min(window.devicePixelRatio || 1, smallScreen ? 3 : 2);
@@ -636,27 +772,39 @@
   }
 
   function drawBouquet(t, dt) {
+    if (morphing) {
+      morph = easeInOutCubic((t - morphStart) / MORPH_SECONDS);
+      if (morph >= 1) {
+        morph = 1;
+        morphing = false;
+      }
+    }
+
     const rect = stage.getBoundingClientRect();
-    const unit = Math.max(
-      60,
-      Math.min(rect.height / ((bounds.top - bounds.bottom) * 1.04), rect.width / (bounds.radius * 2 * 1.03))
-    );
+    const top = lerp(bounds.top, ringBounds.top, morph);
+    const bottom = lerp(bounds.bottom, ringBounds.bottom, morph);
+    const radius = lerp(bounds.radius, ringBounds.radius, morph);
+    const unit = Math.max(60, Math.min(rect.height / ((top - bottom) * 1.04), rect.width / (radius * 2 * 1.03)));
     const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2 + ((bounds.top + bounds.bottom) / 2) * unit;
+    const cy = rect.top + rect.height / 2 + ((top + bottom) / 2) * unit;
+    viewUnit = unit;
+    viewCx = cx;
+    viewCy = cy;
 
     if (!dragging) {
-      rotationVel += (ROTATION_SPEED - rotationVel) * Math.min(1, dt * 1.6);
+      const speed = ROTATION_SPEED * (morph > 0.2 ? 0.7 : 1);
+      rotationVel += (speed - rotationVel) * Math.min(1, dt * 1.6);
       rotation += rotationVel * dt;
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // A warm halo behind the flowers.
+    // A warm halo behind the flowers / ring.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const haloY = cy - unit * 0.25;
+    const haloY = cy - unit * (0.25 - morph * 0.05);
     const halo = ctx.createRadialGradient(cx, haloY, 0, cx, haloY, unit * 1.5);
-    halo.addColorStop(0, 'rgba(255, 96, 140, 0.20)');
+    halo.addColorStop(0, `rgba(255, 96, 140, ${0.2 + morph * 0.08})`);
     halo.addColorStop(0.5, 'rgba(180, 60, 120, 0.08)');
     halo.addColorStop(1, 'rgba(120, 40, 100, 0)');
     ctx.fillStyle = halo;
@@ -669,6 +817,7 @@
     const cosT = Math.cos(TILT);
     const sinT = Math.sin(TILT);
     const n = particles.length;
+    const m = morph;
 
     for (let i = 0; i < n; i++) {
       const p = particles[i];
@@ -679,7 +828,7 @@
       let cr = cosR;
       let sr = sinR;
 
-      if (p.free) {
+      if (p.free && m < 0.001) {
         const fall = (p.speed * t + p.phase) % 3;
         y = 1.55 - fall;
         x = p.x + Math.sin(t * 0.4 + p.rot) * 0.08;
@@ -688,16 +837,19 @@
         cr = cosD;
         sr = sinD;
       } else {
-        const e = reduceMotion ? 1 : easeOutCubic((t - p.delay) / 1.15);
+        const e = reduceMotion || m > 0 ? 1 : easeOutCubic((t - p.delay) / 1.15);
         if (e <= 0) {
           screenA[i] = 0;
           depth[i] = 0;
           continue;
         }
-        const k = e * (1 + p.breath * Math.sin(t * 0.9 + p.phase));
-        x = p.ox + (p.x - p.ox) * k;
-        y = p.oy + (p.y - p.oy) * k;
-        z = p.oz + (p.z - p.oz) * k;
+        const breath = 1 + p.breath * Math.sin(t * 0.9 + p.phase);
+        const bloomX = p.ox + (p.x - p.ox) * e * breath;
+        const bloomY = p.oy + (p.y - p.oy) * e * breath;
+        const bloomZ = p.oz + (p.z - p.oz) * e * breath;
+        x = bloomX + (p.tx - bloomX) * m;
+        y = bloomY + (p.ty - bloomY) * m;
+        z = bloomZ + (p.tz - bloomZ) * m;
         alpha *= Math.min(1, e * 2.5);
       }
 
@@ -711,7 +863,7 @@
       screenX[i] = cx + rx * persp * unit;
       screenY[i] = cy - ty * persp * unit;
       screenS[i] = p.size * persp * unit;
-      // Numbers on the far side of the bouquet fade back into the dark.
+      // Numbers on the far side fade back into the dark.
       screenA[i] = alpha * (0.1 + 0.9 * smooth((rz + 0.6) / 1.2));
     }
 
@@ -746,6 +898,7 @@
   function bindDrag() {
     stage.addEventListener('pointerdown', (ev) => {
       dragging = true;
+      pointerMoved = 0;
       lastDragX = ev.clientX;
       lastDragT = performance.now();
       rotationVel = 0;
@@ -755,7 +908,9 @@
     stage.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
       const now = performance.now();
-      const delta = (ev.clientX - lastDragX) * 0.009;
+      const dx = ev.clientX - lastDragX;
+      pointerMoved += Math.abs(dx);
+      const delta = dx * 0.009;
       const dt = Math.max(1, now - lastDragT) / 1000;
       rotation += delta;
       rotationVel = clamp(delta / dt, -6, 6);
@@ -768,6 +923,210 @@
     };
     stage.addEventListener('pointerup', release);
     stage.addEventListener('pointercancel', release);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Bee: flies around, trails "click me", and on click starts the morph
+   * ------------------------------------------------------------------ */
+
+  const beeBtn = document.getElementById('bee');
+  const titleEl = document.getElementById('title');
+  const bee = {
+    x: 0,
+    y: 0,
+    angle: 0,
+    wing: 0,
+    visible: false,
+    clicked: false,
+    appearAt: reduceMotion ? 0.4 : 3.4,
+    trail: [],
+    trailAcc: 0,
+  };
+
+  function beePath(t) {
+    // A lazy figure-eight that wanders over the stage.
+    const u = t * 0.22;
+    const localX = Math.sin(u) * 0.42 * viewUnit;
+    const localY = Math.sin(u * 2) * 0.28 * viewUnit - viewUnit * 0.08;
+    return {
+      x: viewCx + localX,
+      y: viewCy + localY,
+      angle: Math.atan2(Math.cos(u * 2) * 0.56, Math.cos(u) * 0.42),
+    };
+  }
+
+  function drawBeeBody(x, y, angle, wingPhase, scale) {
+    const s = scale * dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(x * dpr, y * dpr);
+    ctx.rotate(angle);
+    ctx.scale(s, s);
+
+    const flap = Math.sin(wingPhase) * 0.55;
+    // Wings
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = 'rgba(230, 245, 255, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(-2, -10 - flap * 4, 9, 5.5, -0.5 - flap * 0.4, 0, TAU);
+    ctx.ellipse(4, -10 + flap * 4, 8, 5, 0.45 + flap * 0.4, 0, TAU);
+    ctx.fill();
+
+    // Body
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#f2c94c';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 9, 0, 0, TAU);
+    ctx.fill();
+
+    // Stripes
+    ctx.fillStyle = '#1a120c';
+    for (const ox of [-5, 1, 7]) {
+      ctx.fillRect(ox - 1.4, -8, 2.8, 16);
+    }
+
+    // Head
+    ctx.fillStyle = '#1a120c';
+    ctx.beginPath();
+    ctx.arc(-14, 0, 5.5, 0, TAU);
+    ctx.fill();
+
+    // Eye
+    ctx.fillStyle = '#fff6e8';
+    ctx.beginPath();
+    ctx.arc(-15.5, -1.5, 1.6, 0, TAU);
+    ctx.fill();
+
+    // Stinger
+    ctx.fillStyle = '#1a120c';
+    ctx.beginPath();
+    ctx.moveTo(12, 0);
+    ctx.lineTo(18, -2);
+    ctx.lineTo(18, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+
+  function drawBeeTrail(dt) {
+    const alive = [];
+    for (const bit of bee.trail) {
+      bit.age += dt;
+      bit.x += bit.vx * dt;
+      bit.y += bit.vy * dt;
+      if (bit.age < bit.life) alive.push(bit);
+    }
+    bee.trail = alive;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const bit of bee.trail) {
+      const fade = 1 - bit.age / bit.life;
+      ctx.globalAlpha = Math.pow(fade, 0.7) * bit.alpha;
+      ctx.fillStyle = bit.color;
+      ctx.font = bit.font;
+      ctx.save();
+      ctx.translate(bit.x, bit.y);
+      ctx.rotate(bit.rot);
+      ctx.shadowColor = bit.color;
+      ctx.shadowBlur = 8;
+      ctx.fillText(bit.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+  }
+
+  function updateBee(t, dt) {
+    if (t < bee.appearAt) {
+      beeBtn.hidden = true;
+      return;
+    }
+    bee.visible = true;
+    beeBtn.hidden = false;
+
+    const path = beePath(t - bee.appearAt);
+    bee.x = path.x;
+    bee.y = path.y;
+    bee.angle = path.angle;
+    bee.wing += dt * (bee.clicked ? 28 : 22);
+
+    beeBtn.style.transform = `translate(${bee.x}px, ${bee.y}px)`;
+
+    if (!bee.clicked) {
+      bee.trailAcc += dt;
+      while (bee.trailAcc > 0.28) {
+        bee.trailAcc -= 0.28;
+        const back = bee.angle + Math.PI;
+        bee.trail.push({
+          x: bee.x + Math.cos(back) * 22 + (Math.random() - 0.5) * 8,
+          y: bee.y + Math.sin(back) * 22 + (Math.random() - 0.5) * 6,
+          vx: Math.cos(back) * 18 + (Math.random() - 0.5) * 10,
+          vy: Math.sin(back) * 18 - 20 + (Math.random() - 0.5) * 10,
+          rot: bee.angle * 0.15 + (Math.random() - 0.5) * 0.25,
+          age: 0,
+          life: 1.8 + Math.random() * 0.5,
+          text: 'click me',
+          alpha: 0.95,
+          font: 'italic 600 18px "Cormorant Garamond", Georgia, serif',
+          color: Math.random() < 0.5 ? '#ffe0ea' : '#ffe9b0',
+        });
+      }
+    } else {
+      // After the click, leave a soft golden sparkle trail instead.
+      bee.trailAcc += dt;
+      while (bee.trailAcc > 0.14) {
+        bee.trailAcc -= 0.14;
+        bee.trail.push({
+          x: bee.x + (Math.random() - 0.5) * 16,
+          y: bee.y + (Math.random() - 0.5) * 12,
+          vx: (Math.random() - 0.5) * 20,
+          vy: -30 - Math.random() * 20,
+          rot: (Math.random() - 0.5) * 0.8,
+          age: 0,
+          life: 0.9,
+          text: '·',
+          alpha: 0.85,
+          font: '700 16px Georgia, serif',
+          color: '#ffe3a8',
+        });
+      }
+    }
+
+    drawBeeTrail(dt);
+    drawBeeBody(bee.x, bee.y, bee.angle, bee.wing, smallScreen ? 0.92 : 1.05);
+  }
+
+  function beginMorph(nowT) {
+    if (bee.clicked) return;
+    bee.clicked = true;
+    beeBtn.setAttribute('aria-label', 'The bee has been clicked');
+    beeBtn.disabled = true;
+    beeBtn.style.pointerEvents = 'none';
+    morphing = true;
+    morphStart = nowT;
+    morph = reduceMotion ? 1 : 0;
+
+    titleEl.classList.add('is-changing');
+    window.setTimeout(() => {
+      titleEl.innerHTML = 'see you soon';
+      document.title = 'see you soon';
+      titleEl.classList.remove('is-changing');
+    }, reduceMotion ? 0 : 420);
+
+    stage.setAttribute(
+      'aria-label',
+      'A slowly turning ring made of numbers, with a diamond of flower numbers on top'
+    );
+  }
+
+  function bindBee() {
+    beeBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      beginMorph((performance.now() - startTime) / 1000);
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -1036,6 +1395,7 @@
 
     updateCountdown(true);
     drawBouquet(t, dt);
+    updateBee(t, dt);
     for (const card of cards) card.draw(t);
 
     // Give the device a few seconds, then thin the bouquet if it falls below ~25 fps.
@@ -1057,6 +1417,7 @@
     atlas = buildAtlas('"Cormorant Lining Digits", "Times New Roman", Times, serif');
 
     buildBouquet();
+    assignRingTargets();
     measureBouquet();
     const n = particles.length;
     order = Array.from({ length: n }, (_, i) => i);
@@ -1077,6 +1438,7 @@
       resizeCards();
     });
     bindDrag();
+    bindBee();
 
     startTime = performance.now();
     lastFrame = startTime;

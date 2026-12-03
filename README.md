@@ -69,6 +69,10 @@ Each card is the classic split-flap arrangement of four layers: the top and bott
 
 When the countdown reaches zero the cards rest on zeros and the line above them changes to say the day has come.
 
+### The bee
+
+After the bouquet blooms, a small bee flies a figure-eight over it and leaves a fading "click me" trail. Clicking the bee changes the title to **see you soon**, and the number particles morph into a ring whose diamond is made of the flower numbers. The bee keeps flying afterward.
+
 ### Accessibility and motion
 
-The countdown is mirrored in a visually hidden line of text for screen readers. With "reduce motion" switched on in the operating system, the bouquet turns very slowly, the numbers barely spin, and the cards change without the flip.
+The countdown is mirrored in a visually hidden line of text for screen readers. With "reduce motion" switched on in the operating system, the bouquet turns very slowly, the numbers barely spin, the cards change without the flip, and the ring morph is instantaneous.

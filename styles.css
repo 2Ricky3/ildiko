@@ -106,6 +106,13 @@ h1 {
   letter-spacing: -0.01em;
   text-wrap: balance;
   text-shadow: 0 0 42px rgba(255, 120, 160, 0.28);
+  transition: opacity 450ms ease, transform 450ms ease;
+}
+
+/* Held briefly while the words are swapped after the bee is clicked. */
+h1.is-changing {
+  opacity: 0;
+  transform: translateY(10px);
 }
 
 h1 em {
@@ -130,6 +137,33 @@ h1 em {
 
 .stage.is-dragging {
   cursor: grabbing;
+}
+
+/* An invisible hit target that follows the bee drawn on the canvas. */
+.bee {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bee[hidden] {
+  display: none;
+}
+
+.bee:focus-visible {
+  outline: 2px dashed var(--rose);
+  outline-offset: -8px;
 }
 
 .count-block {
