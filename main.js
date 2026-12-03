@@ -1,0 +1,1115 @@
+(() => {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   * Settings
+   * ------------------------------------------------------------------ */
+
+  // Midnight at the start of 13 December 2026, in the viewer's own time zone.
+  // (Months are 0-based: 11 = December.)
+  const TARGET = new Date(2026, 11, 13, 0, 0, 0);
+
+  // Where the "dates drawing closer" line starts measuring from.
+  const SINCE = new Date(2026, 11, 3, 0, 0, 0);
+
+  const TAU = Math.PI * 2;
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 620;
+
+  // Fewer, larger numbers on phones so each one still reads as a digit.
+  const DENSITY = smallScreen ? 0.6 : 1;
+  const SIZE_BOOST = smallScreen ? 1.3 : 1;
+  const SPACING = 0.046 / Math.sqrt(DENSITY);
+
+  const ROTATION_SPEED = reduceMotion ? 0.05 : 0.3; // radians per second
+  const SPIN_SCALE = reduceMotion ? 0.2 : 1;
+  const TILT = 0.45;
+  const CAMERA_DISTANCE = 5;
+  const FLIP_MS = 580;
+
+  /* ------------------------------------------------------------------ *
+   * Small helpers
+   * ------------------------------------------------------------------ */
+
+  function mulberry32(seed) {
+    let a = seed;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const rand = mulberry32(13122026);
+  const rr = (a, b) => a + (b - a) * rand();
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => {
+    const c = clamp(t);
+    return c * c * (3 - 2 * c);
+  };
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+
+  // Every number spins about its own upright axis, like a two-sided sign:
+  // its width swings through cos(angle) and it reads correctly from both faces.
+  const spinScaleX = (angle) => Math.max(0.12, Math.abs(Math.cos(angle)));
+
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const norm = (a) => {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  };
+  // Direction from a polar angle (0 = straight up) and an azimuth around the Y axis.
+  const sph = (polar, az) => [
+    Math.sin(polar) * Math.cos(az),
+    Math.cos(polar),
+    Math.sin(polar) * Math.sin(az),
+  ];
+  const along = (p, d, k) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+
+  /* ------------------------------------------------------------------ *
+   * Palette + glyph atlas
+   *
+   * Every particle on the page is one of these sprites: a digit 0-9 in
+   * one of the palette colours, pre-rendered once with a soft glow.
+   * ------------------------------------------------------------------ */
+
+  const RAMPS = {
+    crimson: ['#6a0f2b', '#d0224b', '#ff7d95'],
+    pink: ['#a52a58', '#f0648f', '#ffc3d2'],
+    blush: ['#d97a92', '#ffb9c6', '#fff1ea'],
+    peach: ['#c9593a', '#ff9a6b', '#ffe0bd'],
+    lilac: ['#5a3fa0', '#9b7be0', '#e4d3ff'],
+    gold: ['#b9791a', '#f3bf4a', '#fff0b8'],
+    green: ['#1b4f33', '#3f9a5c', '#a8e6a1'],
+    white: ['#a9b6c9', '#e6ecf5', '#ffffff'],
+    paper: ['#6b4a47', '#c9a190', '#ffeede'],
+  };
+  const RAMP_NAMES = Object.keys(RAMPS);
+  const STEPS = 7;
+  const ATLAS_CELL = 64;
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rampColor(name, t) {
+    const stops = RAMPS[name].map(hexToRgb);
+    const x = clamp(t) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(x));
+    const f = x - i;
+    const c = stops[i].map((v, k) => Math.round(lerp(v, stops[i + 1][k], f)));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+
+  function rowFor(ramp, shade) {
+    return RAMP_NAMES.indexOf(ramp) * STEPS + Math.round(clamp(shade) * (STEPS - 1));
+  }
+
+  function buildAtlas(fontFamily) {
+    const cell = ATLAS_CELL;
+    const canvas = document.createElement('canvas');
+    canvas.width = cell * 10;
+    canvas.height = cell * RAMP_NAMES.length * STEPS;
+    const g = canvas.getContext('2d');
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.font = `700 ${Math.round(cell * 0.6)}px ${fontFamily}`;
+    const ascent = g.measureText('0').actualBoundingBoxAscent || cell * 0.44;
+
+    RAMP_NAMES.forEach((name, r) => {
+      for (let s = 0; s < STEPS; s++) {
+        const color = rampColor(name, s / (STEPS - 1));
+        const y = (r * STEPS + s) * cell + cell / 2 + ascent / 2;
+        g.fillStyle = color;
+        for (let d = 0; d < 10; d++) {
+          const x = d * cell + cell / 2;
+          g.shadowColor = color;
+          g.shadowBlur = cell * 0.1;
+          g.fillText(String(d), x, y);
+          g.shadowBlur = 0;
+          g.fillText(String(d), x, y);
+        }
+      }
+    });
+    return canvas;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * The bouquet: a cloud of digit particles with 3D home positions
+   * ------------------------------------------------------------------ */
+
+  const particles = [];
+  const BIND = [0, -0.6, 0]; // where the ribbon ties the stems together
+
+  function addParticle(pos, origin, opt) {
+    particles.push({
+      x: pos[0],
+      y: pos[1],
+      z: pos[2],
+      ox: origin[0],
+      oy: origin[1],
+      oz: origin[2],
+      size: opt.size * SIZE_BOOST * rr(0.86, 1.14),
+      row: rowFor(opt.ramp, opt.shade),
+      digit: (rand() * 10) | 0,
+      rot: rr(-0.7, 0.7),
+      rotV: rr(0.5, 1.3),
+      flip: rr(0, TAU),
+      flipV: rr(1.1, 3) * (rand() < 0.5 ? -1 : 1),
+      delay: opt.delay || 0,
+      alpha: opt.alpha === undefined ? 1 : opt.alpha,
+      breath: opt.breath || 0,
+      phase: opt.phase || 0,
+      free: false,
+      loose: !!opt.loose,
+      lod: rand(),
+    });
+  }
+
+  // Each flower kind emits points in the flower's own frame:
+  // (a, b) across the face, h along the direction the flower looks.
+  const FLOWERS = {
+    // Concentric, overlapping petal arcs: tight and tall in the middle, open at the rim.
+    rose(put, R, ramp) {
+      const layers = 6;
+      for (let k = 0; k < layers; k++) {
+        const q = k / (layers - 1);
+        const rk = R * (0.13 + 0.87 * q);
+        const petals = 1 + Math.round(q * 3.4);
+        const span = petals === 1 ? 5.2 : (TAU / petals) * 1.25;
+        const rows = q > 0.3 ? 2 : 1;
+        for (let p = 0; p < petals; p++) {
+          const a0 = k * 2.4 + (p * TAU) / petals;
+          for (let row = 0; row < rows; row++) {
+            const rad0 = rk - row * SPACING * 0.9;
+            if (rad0 <= 0) continue;
+            const count = Math.max(3, Math.round((span * rad0) / SPACING));
+            for (let j = 0; j < count; j++) {
+              const s = (j + 0.5) / count;
+              const theta = a0 + (s - 0.5) * span;
+              const bulge = Math.sin(Math.PI * s);
+              const rad = rad0 * (0.84 + 0.16 * bulge);
+              const h = R * (0.42 * (1 - q * q) + 0.12 * q * bulge - 0.12) - row * R * 0.05;
+              const shade = 0.16 + 0.45 * q + 0.34 * bulge - row * 0.24 + rr(-0.06, 0.06);
+              put(Math.cos(theta) * rad, Math.sin(theta) * rad, h, shade, ramp, q);
+            }
+          }
+        }
+      }
+    },
+
+    // A full, ruffled dome laid out on a sunflower spiral.
+    peony(put, R, ramp) {
+      const n = Math.round((1.55 * Math.PI * R * R) / (SPACING * SPACING));
+      for (let i = 0; i < n; i++) {
+        const f = (i + 0.5) / n;
+        const theta = i * GOLDEN;
+        const r = R * Math.sqrt(f) * (1 + 0.07 * Math.sin(theta * 5 + f * 8));
+        const h = R * (0.6 * Math.sqrt(1 - 0.92 * f) - 0.2);
+        const ring = Math.floor(f * 5) % 2;
+        const shade = 0.12 + 0.7 * f + (ring ? 0.12 : -0.05) + rr(-0.07, 0.07);
+        put(Math.cos(theta) * r, Math.sin(theta) * r, h, shade, ramp, f);
+      }
+    },
+
+    // Thirteen slim petals around a golden eye.
+    daisy(put, R, ramp) {
+      const petals = 13;
+      const inner = R * 0.26;
+      const steps = Math.max(4, Math.round(((R - inner) / SPACING) * 1.15));
+      for (let p = 0; p < petals; p++) {
+        const theta = (p / petals) * TAU;
+        const ct = Math.cos(theta);
+        const st = Math.sin(theta);
+        for (let i = 0; i < steps; i++) {
+          const t = (i + 0.5) / steps;
+          const r = inner + (R - inner) * t;
+          const w = R * 0.11 * Math.pow(Math.sin(Math.PI * (0.12 + 0.8 * t)), 0.6);
+          const lateral = w > SPACING * 0.45 ? [-0.55, 0.55] : [0];
+          for (const s of lateral) {
+            put(ct * r - st * s * w, st * r + ct * s * w, R * (0.02 + 0.2 * t * t), 0.5 + 0.5 * t, ramp, 0.3 + 0.7 * t);
+          }
+        }
+      }
+      const eye = Math.round(18 * DENSITY + 8);
+      for (let i = 0; i < eye; i++) {
+        const f = (i + 0.5) / eye;
+        const theta = i * GOLDEN;
+        const r = inner * 0.95 * Math.sqrt(f);
+        put(Math.cos(theta) * r, Math.sin(theta) * r, R * (0.1 + 0.1 * (1 - f)), rr(0.3, 0.95), 'gold', 0, 0.85);
+      }
+    },
+
+    // A closed cup of three petals with pointed tips.
+    tulip(put, R, ramp) {
+      const rings = Math.max(6, Math.round(((1.5 * R) / SPACING) * 0.95));
+      for (let ti = 0; ti < rings; ti++) {
+        const t = ti / (rings - 1);
+        const rho = R * 0.66 * Math.pow(Math.sin(Math.PI * (0.1 + 0.68 * t)), 0.75);
+        const h0 = R * (-0.3 + 1.55 * t);
+        const count = Math.max(3, Math.round((TAU * rho) / SPACING));
+        for (let j = 0; j < count; j++) {
+          const theta = (j / count) * TAU + ti * 0.5;
+          const lift = t > 0.55 ? (R * 0.2 * Math.cos(3 * theta) * (t - 0.55)) / 0.45 : 0;
+          put(Math.cos(theta) * rho, Math.sin(theta) * rho, h0 + lift, 0.15 + 0.75 * t + rr(-0.06, 0.06), ramp, t);
+        }
+      }
+    },
+
+    // A hydrangea-like ball of tiny florets.
+    cluster(put, R, ramp) {
+      const n = Math.round((1.75 * Math.PI * R * R) / (SPACING * SPACING));
+      for (let i = 0; i < n; i++) {
+        const yy = 1 - ((i + 0.5) / n) * 1.35;
+        const rad = Math.sqrt(Math.max(0, 1 - yy * yy));
+        const theta = i * GOLDEN;
+        const rho = R * rr(0.82, 1);
+        const shade = 0.25 + 0.5 * (yy * 0.5 + 0.5) + rr(-0.2, 0.25);
+        put(Math.cos(theta) * rad * rho, Math.sin(theta) * rad * rho, (yy * 0.75 + 0.05) * rho, shade, ramp, 1 - yy, 0.92);
+      }
+    },
+  };
+
+  function addFlower(head, order) {
+    const dir = sph(head.polar, head.az);
+    const c = along(BIND, dir, head.len);
+    const n = norm([dir[0], dir[1] + 0.55, dir[2]]);
+    const up = Math.abs(n[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm(cross(up, n));
+    const v = cross(n, u);
+    const phase = rr(0, TAU);
+
+    FLOWERS[head.kind](
+      (a, b, h, shade, ramp, frac, sizeMul = 1) => {
+        addParticle(
+          [
+            c[0] + u[0] * a + v[0] * b + n[0] * h,
+            c[1] + u[1] * a + v[1] * b + n[1] * h,
+            c[2] + u[2] * a + v[2] * b + n[2] * h,
+          ],
+          c,
+          {
+            size: 0.09 * sizeMul,
+            ramp,
+            shade,
+            delay: 1.15 + order * 0.07 + frac * 0.7,
+            breath: 0.035,
+            phase,
+          }
+        );
+      },
+      head.R,
+      head.ramp
+    );
+
+    addStem(c, dir, head.az);
+  }
+
+  function addStem(headCenter, n, az) {
+    const start = [BIND[0] + Math.cos(az) * 0.045, BIND[1], BIND[2] + Math.sin(az) * 0.045];
+    const end = along(headCenter, n, -0.03);
+    const dist = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+    const ctrl = [start[0], start[1] + dist * 0.55, start[2]];
+    const foot = [
+      Math.cos(az + 1.3) * rr(0.03, 0.085),
+      rr(-1.22, -1.14),
+      Math.sin(az + 1.3) * rr(0.03, 0.085),
+    ];
+    const yMin = -1.22;
+    const yRange = 1.8;
+
+    // Above the ribbon: a gentle curve out to the flower head.
+    const upper = Math.max(6, Math.round((dist / SPACING) * 0.6));
+    for (let i = 1; i <= upper; i++) {
+      const t = i / (upper + 1);
+      const k = 1 - t;
+      const pos = [
+        k * k * start[0] + 2 * k * t * ctrl[0] + t * t * end[0],
+        k * k * start[1] + 2 * k * t * ctrl[1] + t * t * end[1],
+        k * k * start[2] + 2 * k * t * ctrl[2] + t * t * end[2],
+      ];
+      addParticle(pos, foot, {
+        size: 0.068,
+        ramp: 'green',
+        shade: rr(0.15, 0.6),
+        delay: ((pos[1] - yMin) / yRange) * 0.9,
+      });
+    }
+
+    // Below the ribbon: the handle, fanning out slightly.
+    const lower = Math.max(6, Math.round((0.58 / SPACING) * 0.9));
+    for (let i = 0; i <= lower; i++) {
+      const t = i / lower;
+      const pos = [lerp(start[0], foot[0], t), lerp(start[1], foot[1], t), lerp(start[2], foot[2], t)];
+      addParticle(pos, foot, {
+        size: 0.068,
+        ramp: 'green',
+        shade: rr(0.2, 0.7),
+        delay: ((pos[1] - yMin) / yRange) * 0.9,
+      });
+    }
+  }
+
+  function addLeaf(polar, az, length, width, droop) {
+    const d = sph(polar, az);
+    const lat = norm(cross(d, [0, 1, 0]));
+    const nrm = cross(lat, d);
+    const start = [BIND[0], BIND[1] + 0.1, BIND[2]];
+    const steps = Math.max(8, Math.round((length * 0.62) / SPACING));
+    for (let i = 0; i < steps; i++) {
+      const f = (i + 0.5) / steps;
+      const u = 0.38 + 0.62 * f;
+      const mid = along(start, d, length * u);
+      mid[1] -= droop * u * u;
+      const w = width * Math.pow(Math.sin(Math.PI * Math.pow(f, 0.8)), 0.85);
+      const m = Math.max(0, Math.round(w / SPACING));
+      for (let k = -m; k <= m; k++) {
+        const s = m ? k / m : 0;
+        const fold = Math.abs(s) * w * 0.4;
+        addParticle(
+          [
+            mid[0] + lat[0] * s * w + nrm[0] * fold,
+            mid[1] + lat[1] * s * w + nrm[1] * fold,
+            mid[2] + lat[2] * s * w + nrm[2] * fold,
+          ],
+          start,
+          {
+            size: 0.074,
+            ramp: 'green',
+            shade: 0.18 + 0.45 * u + (k === 0 ? 0.3 : 0) + rr(-0.06, 0.06),
+            delay: 0.7 + u * 0.6,
+          }
+        );
+      }
+    }
+  }
+
+  // A cone of wrapping paper from the ribbon up to a wavy rim under the blooms.
+  function addPaper() {
+    const slant = 0.76;
+    const rings = Math.max(8, Math.round(slant / (SPACING * 1.2)));
+    for (let ri = 0; ri < rings; ri++) {
+      const t = (ri + 0.5) / rings;
+      const radius = 0.085 + 0.53 * Math.pow(t, 1.1);
+      const count = Math.max(6, Math.round((TAU * radius) / (SPACING * 1.25)));
+      for (let j = 0; j < count; j++) {
+        const theta = ((j + (ri % 2) * 0.5) / count) * TAU;
+        const r = radius + 0.035 * t * Math.sin(7 * theta);
+        const y = BIND[1] - 0.03 + 0.56 * t + 0.06 * t * t * Math.sin(4 * theta + 1);
+        addParticle([Math.cos(theta) * r, y, Math.sin(theta) * r], BIND, {
+          size: 0.07,
+          ramp: 'paper',
+          shade: 0.38 + 0.42 * t + 0.2 * Math.sin(7 * theta) + rr(-0.06, 0.06),
+          delay: 0.5 + t * 0.6,
+          alpha: 0.9,
+        });
+      }
+    }
+  }
+
+  function addRibbon() {
+    const opt = (shade) => ({ size: 0.066, ramp: 'gold', shade, delay: 0.95 + rand() * 0.3 });
+
+    // The band around the stems.
+    const perRing = Math.round(20 * Math.sqrt(DENSITY));
+    for (let ring = -1; ring <= 1; ring++) {
+      for (let i = 0; i < perRing; i++) {
+        const a = (i / perRing) * TAU + ring * 0.16;
+        addParticle([Math.cos(a) * 0.105, BIND[1] + ring * 0.042, Math.sin(a) * 0.105], BIND, opt(rr(0.35, 0.95)));
+      }
+    }
+
+    // A bow: two loops of a figure-eight, plus two tails.
+    const az = 0.5;
+    const radial = [Math.cos(az), 0, Math.sin(az)];
+    const tangent = [-Math.sin(az), 0, Math.cos(az)];
+    const knot = along(BIND, radial, 0.12);
+    const loopPoints = Math.round(46 * Math.sqrt(DENSITY));
+    for (let i = 0; i < loopPoints; i++) {
+      const t = (i / loopPoints) * TAU;
+      const denom = 1 + Math.sin(t) * Math.sin(t);
+      const a = (0.25 * Math.cos(t)) / denom;
+      const b = (0.3 * Math.sin(t) * Math.cos(t)) / denom;
+      const out = 0.035 * Math.abs(Math.cos(t));
+      addParticle(
+        [
+          knot[0] + tangent[0] * a + radial[0] * out,
+          knot[1] + b + 0.015,
+          knot[2] + tangent[2] * a + radial[2] * out,
+        ],
+        knot,
+        opt(0.45 + 0.5 * Math.abs(Math.cos(t)))
+      );
+    }
+    const tailPoints = Math.round(11 * Math.sqrt(DENSITY));
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < tailPoints; i++) {
+        const t = (i + 1) / tailPoints;
+        const a = side * (0.03 + 0.13 * t);
+        const out = 0.02 + 0.025 * Math.sin(t * 5);
+        addParticle(
+          [
+            knot[0] + tangent[0] * a + radial[0] * out,
+            knot[1] - 0.03 - 0.34 * t,
+            knot[2] + tangent[2] * a + radial[2] * out,
+          ],
+          knot,
+          opt(0.85 - 0.5 * t)
+        );
+      }
+    }
+  }
+
+  // Sprigs of tiny white numbers tucked between and just above the blooms.
+  function addBabysBreath() {
+    const sprigs = Math.round(30 * DENSITY);
+    for (let i = 0; i < sprigs; i++) {
+      const polar = rr(0.15, 0.92);
+      const d = sph(polar, rr(0, TAU));
+      const tip = along(BIND, d, lerp(1.26, 1.08, polar / 0.92) + rr(0, 0.08));
+      const delay = 2.3 + rand() * 0.7;
+      for (let k = 0; k < 5; k++) {
+        addParticle([tip[0] + rr(-0.05, 0.05), tip[1] + rr(-0.05, 0.05), tip[2] + rr(-0.05, 0.05)], tip, {
+          size: 0.05,
+          ramp: 'white',
+          shade: rr(0.5, 1),
+          delay,
+          alpha: 0.9,
+          loose: true,
+        });
+      }
+    }
+  }
+
+  // Loose numbers drifting down around the bouquet like fallen petals.
+  function addDrift() {
+    const count = Math.round(54 * DENSITY);
+    for (let i = 0; i < count; i++) {
+      const a = rr(0, TAU);
+      const r = rr(1.15, 2.1);
+      particles.push({
+        x: Math.cos(a) * r,
+        y: 0,
+        z: Math.sin(a) * r,
+        ox: 0,
+        oy: 0,
+        oz: 0,
+        size: rr(0.05, 0.085) * SIZE_BOOST,
+        row: rowFor(rand() < 0.5 ? 'pink' : 'blush', rr(0.4, 1)),
+        digit: (rand() * 10) | 0,
+        rot: rr(-1.2, 1.2),
+        rotV: rr(0.4, 1.1),
+        flip: rr(0, TAU),
+        flipV: rr(0.8, 2.2),
+        delay: 0,
+        alpha: rr(0.25, 0.55),
+        breath: 0,
+        phase: rr(0, 3),
+        speed: rr(0.04, 0.11),
+        free: true,
+        lod: rand(),
+      });
+    }
+  }
+
+  function buildBouquet() {
+    const heads = [{ polar: 0.06, az: 0.4, len: 1.1, R: 0.27, kind: 'rose', ramp: 'crimson' }];
+
+    const inner = [
+      ['peony', 'blush'],
+      ['rose', 'pink'],
+      ['cluster', 'lilac'],
+      ['rose', 'peach'],
+      ['daisy', 'white'],
+    ];
+    inner.forEach(([kind, ramp], i) => {
+      heads.push({
+        polar: 0.42 + rr(-0.025, 0.025),
+        az: (i / inner.length) * TAU + 0.35 + rr(-0.06, 0.06),
+        len: 0.98 + rr(-0.02, 0.03),
+        R: kind === 'daisy' ? 0.26 : rr(0.225, 0.245),
+        kind,
+        ramp,
+      });
+    });
+
+    const outer = [
+      ['tulip', 'pink'],
+      ['rose', 'crimson'],
+      ['daisy', 'white'],
+      ['peony', 'peach'],
+      ['tulip', 'lilac'],
+      ['rose', 'pink'],
+      ['cluster', 'lilac'],
+      ['peony', 'blush'],
+    ];
+    outer.forEach(([kind, ramp], i) => {
+      heads.push({
+        polar: 0.73 + rr(-0.03, 0.03),
+        az: (i / outer.length) * TAU + rr(-0.05, 0.05),
+        len: 0.93 + rr(-0.02, 0.03),
+        R: kind === 'daisy' ? 0.23 : rr(0.195, 0.215),
+        kind,
+        ramp,
+      });
+    });
+
+    heads.forEach((head, i) => addFlower(head, i));
+
+    for (let i = 0; i < 8; i++) {
+      addLeaf(0.9 + rr(-0.04, 0.04), ((i + 0.5) / 8) * TAU + rr(-0.08, 0.08), rr(0.98, 1.08), 0.11, rr(0.04, 0.12));
+    }
+    for (let i = 0; i < 5; i++) {
+      addLeaf(0.58 + rr(-0.04, 0.04), ((i + 0.5) / 5) * TAU + 0.35, rr(1.02, 1.1), 0.085, 0.02);
+    }
+
+    addPaper();
+    addRibbon();
+    addBabysBreath();
+    addDrift();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Bouquet rendering
+   * ------------------------------------------------------------------ */
+
+  const canvas = document.getElementById('bouquet');
+  const ctx = canvas.getContext('2d');
+  const stage = document.getElementById('stage');
+
+  let atlas = null;
+  let dpr = 1;
+  let viewW = 0;
+  let viewH = 0;
+  let order = [];
+  let depth = new Float32Array(0);
+  let screenX = new Float32Array(0);
+  let screenY = new Float32Array(0);
+  let screenS = new Float32Array(0);
+  let screenA = new Float32Array(0);
+
+  // Extents of the bouquet as it turns, measured once after it is built.
+  const bounds = { radius: 1, top: 1, bottom: -1 };
+
+  function measureBouquet() {
+    let radius = 0;
+    let top = -Infinity;
+    let bottom = Infinity;
+    const cosT = Math.cos(TILT);
+    const sinT = Math.sin(TILT);
+    for (const p of particles) {
+      // Stray sprigs are allowed to spill past the edge of the stage.
+      if (p.free || p.loose) continue;
+      const r = Math.hypot(p.x, p.z);
+      radius = Math.max(radius, r);
+      top = Math.max(top, p.y * cosT + r * sinT);
+      bottom = Math.min(bottom, p.y * cosT - r * sinT);
+    }
+    bounds.radius = radius;
+    bounds.top = top;
+    bounds.bottom = bottom;
+  }
+
+  let rotation = -0.6;
+  let rotationVel = ROTATION_SPEED;
+  let dragging = false;
+  let lastDragX = 0;
+  let lastDragT = 0;
+
+  // Sheds a share of the particles if the device cannot keep up.
+  let lodLimit = 1;
+  let frameCount = 0;
+  let frameTimeSum = 0;
+
+  function resizeCanvas() {
+    dpr = Math.min(window.devicePixelRatio || 1, smallScreen ? 3 : 2);
+    viewW = window.innerWidth;
+    viewH = window.innerHeight;
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+  }
+
+  function drawBouquet(t, dt) {
+    const rect = stage.getBoundingClientRect();
+    const unit = Math.max(
+      60,
+      Math.min(rect.height / ((bounds.top - bounds.bottom) * 1.04), rect.width / (bounds.radius * 2 * 1.03))
+    );
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2 + ((bounds.top + bounds.bottom) / 2) * unit;
+
+    if (!dragging) {
+      rotationVel += (ROTATION_SPEED - rotationVel) * Math.min(1, dt * 1.6);
+      rotation += rotationVel * dt;
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // A warm halo behind the flowers.
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const haloY = cy - unit * 0.25;
+    const halo = ctx.createRadialGradient(cx, haloY, 0, cx, haloY, unit * 1.5);
+    halo.addColorStop(0, 'rgba(255, 96, 140, 0.20)');
+    halo.addColorStop(0.5, 'rgba(180, 60, 120, 0.08)');
+    halo.addColorStop(1, 'rgba(120, 40, 100, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(cx - unit * 1.5, haloY - unit * 1.5, unit * 3, unit * 3);
+
+    const cosR = Math.cos(rotation);
+    const sinR = Math.sin(rotation);
+    const cosD = Math.cos(rotation * 0.35);
+    const sinD = Math.sin(rotation * 0.35);
+    const cosT = Math.cos(TILT);
+    const sinT = Math.sin(TILT);
+    const n = particles.length;
+
+    for (let i = 0; i < n; i++) {
+      const p = particles[i];
+      let x;
+      let y;
+      let z;
+      let alpha = p.alpha;
+      let cr = cosR;
+      let sr = sinR;
+
+      if (p.free) {
+        const fall = (p.speed * t + p.phase) % 3;
+        y = 1.55 - fall;
+        x = p.x + Math.sin(t * 0.4 + p.rot) * 0.08;
+        z = p.z;
+        alpha *= smooth(fall / 0.5) * smooth((3 - fall) / 0.6) * smooth(t / 3);
+        cr = cosD;
+        sr = sinD;
+      } else {
+        const e = reduceMotion ? 1 : easeOutCubic((t - p.delay) / 1.15);
+        if (e <= 0) {
+          screenA[i] = 0;
+          depth[i] = 0;
+          continue;
+        }
+        const k = e * (1 + p.breath * Math.sin(t * 0.9 + p.phase));
+        x = p.ox + (p.x - p.ox) * k;
+        y = p.oy + (p.y - p.oy) * k;
+        z = p.oz + (p.z - p.oz) * k;
+        alpha *= Math.min(1, e * 2.5);
+      }
+
+      const rx = x * cr + z * sr;
+      const rz = -x * sr + z * cr;
+      const ty = y * cosT - rz * sinT;
+      const tz = y * sinT + rz * cosT;
+      const persp = CAMERA_DISTANCE / (CAMERA_DISTANCE - tz);
+
+      depth[i] = tz;
+      screenX[i] = cx + rx * persp * unit;
+      screenY[i] = cy - ty * persp * unit;
+      screenS[i] = p.size * persp * unit;
+      // Numbers on the far side of the bouquet fade back into the dark.
+      screenA[i] = alpha * (0.1 + 0.9 * smooth((rz + 0.6) / 1.2));
+    }
+
+    order.sort((a, b) => depth[a] - depth[b]);
+
+    const cell = ATLAS_CELL;
+    const spinT = t * SPIN_SCALE;
+    for (let o = 0; o < n; o++) {
+      const i = order[o];
+      const a = screenA[i];
+      if (a < 0.02) continue;
+      const p = particles[i];
+      if (p.lod > lodLimit) continue;
+
+      const size = screenS[i] * dpr;
+      const ang = p.rot + 0.3 * Math.sin(p.rotV * spinT + p.flip);
+      const flip = spinScaleX(p.flip + p.flipV * spinT);
+      const c = Math.cos(ang) * size;
+      const s = Math.sin(ang) * size;
+      ctx.setTransform(c * flip, s * flip, -s, c, screenX[i] * dpr, screenY[i] * dpr);
+      ctx.globalAlpha = a;
+      ctx.drawImage(atlas, p.digit * cell, p.row * cell, cell, cell, -0.5, -0.5, 1, 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // Now and then a few numbers change their minds.
+    for (let k = 0; k < 6; k++) {
+      particles[(Math.random() * n) | 0].digit = (Math.random() * 10) | 0;
+    }
+  }
+
+  function bindDrag() {
+    stage.addEventListener('pointerdown', (ev) => {
+      dragging = true;
+      lastDragX = ev.clientX;
+      lastDragT = performance.now();
+      rotationVel = 0;
+      stage.classList.add('is-dragging');
+      if (stage.setPointerCapture) stage.setPointerCapture(ev.pointerId);
+    });
+    stage.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      const now = performance.now();
+      const delta = (ev.clientX - lastDragX) * 0.009;
+      const dt = Math.max(1, now - lastDragT) / 1000;
+      rotation += delta;
+      rotationVel = clamp(delta / dt, -6, 6);
+      lastDragX = ev.clientX;
+      lastDragT = now;
+    });
+    const release = () => {
+      dragging = false;
+      stage.classList.remove('is-dragging');
+    };
+    stage.addEventListener('pointerup', release);
+    stage.addEventListener('pointercancel', release);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Flip cards: each big digit is a trail of small spinning digits
+   * laid along the strokes of the numeral.
+   * ------------------------------------------------------------------ */
+
+  // Stroke centre-lines for 0-9 on a 100 x 140 card.
+  const DIGIT_PATHS = [
+    'M50 16 C71 16 81 40 81 70 C81 100 71 124 50 124 C29 124 19 100 19 70 C19 40 29 16 50 16',
+    'M31 39 L56 16 L56 124 M36 124 L76 124',
+    'M21 45 C21 26 34 16 50 16 C67 16 79 27 79 44 C79 60 66 73 51 88 L21 124 L81 124',
+    'M23 31 C30 20 40 16 51 16 C67 16 77 26 77 41 C77 57 65 67 47 68 C67 69 81 79 81 96 C81 113 67 124 50 124 C36 124 26 118 19 107',
+    'M66 124 L66 16 L17 94 L85 94',
+    'M76 16 L29 16 L23 67 C31 59 40 55 52 55 C70 55 81 69 81 90 C81 111 68 124 50 124 C36 124 26 118 19 107',
+    'M74 22 C66 17 59 16 52 16 C31 16 19 41 19 82 C19 109 31 124 50 124 C68 124 81 111 81 92 C81 73 68 61 50 61 C34 61 23 71 19 86',
+    'M19 16 L81 16 L45 124',
+    'M50 67 C35 67 25 55 25 41 C25 26 36 16 50 16 C64 16 75 26 75 41 C75 55 65 67 50 67 C68 67 81 79 81 96 C81 113 68 124 50 124 C32 124 19 113 19 96 C19 79 32 67 50 67',
+    'M26 118 C34 123 41 124 48 124 C69 124 81 99 81 58 C81 31 69 16 50 16 C32 16 19 29 19 48 C19 67 32 79 50 79 C66 79 77 69 81 54',
+  ];
+  const CARD_SPACING = 10.5;
+  const CARD_ROWS = [-4.6, 4.6]; // two rows of numbers, either side of the centre-line
+  const CARD_GLYPH = 0.28; // sprite size as a fraction of the card width
+
+  let digitPoints = [];
+
+  function buildDigitPoints() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '0');
+    svg.setAttribute('height', '0');
+    svg.style.position = 'absolute';
+    svg.style.visibility = 'hidden';
+    const path = document.createElementNS(ns, 'path');
+    svg.appendChild(path);
+    document.body.appendChild(svg);
+
+    const rnd = mulberry32(2026);
+    digitPoints = DIGIT_PATHS.map((d, digit) => {
+      path.setAttribute('d', d);
+      const length = path.getTotalLength();
+      const closed = digit === 0;
+      const count = Math.max(2, Math.round(length / CARD_SPACING) + (closed ? 0 : 1));
+      const points = [];
+      CARD_ROWS.forEach((offset, rowIndex) => {
+        for (let i = 0; i < count; i++) {
+          const stagger = rowIndex % 2 ? 0.5 : 0;
+          const at = closed
+            ? (length * (i + stagger)) / count
+            : Math.min(length, (length * (i + stagger)) / (count - 1));
+          const pt = path.getPointAtLength(at);
+          const a = path.getPointAtLength(Math.max(0, at - 1));
+          const b = path.getPointAtLength(Math.min(length, at + 1));
+          const tl = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const x = pt.x - ((b.y - a.y) / tl) * offset;
+          const y = pt.y + ((b.x - a.x) / tl) * offset;
+          points.push({
+            x: x / 100,
+            y: y / 140,
+            size: CARD_GLYPH * (0.92 + rnd() * 0.16),
+            // Lit from above: cream at the top of the numeral, rose at its foot.
+            row: rowFor('blush', 1 - (y / 140) * 0.62 + (rnd() - 0.5) * 0.12),
+            rot: (rnd() - 0.5) * 0.7,
+            rotV: 0.5 + rnd() * 0.9,
+            flip: rnd() * TAU,
+            flipV: (1.1 + rnd() * 1.8) * (rnd() < 0.5 ? -1 : 1),
+          });
+        }
+      });
+      return points;
+    });
+
+    svg.remove();
+  }
+
+  const cards = [];
+  let cardW = 0;
+  let cardH = 0;
+  let cardDpr = 1;
+
+  function makeCard() {
+    const el = document.createElement('div');
+    el.className = 'card';
+    const layers = {};
+    for (const [key, cls] of [
+      ['top', 'half half--top'],
+      ['bottom', 'half half--bottom'],
+      ['flapTop', 'half flap flap--top'],
+      ['flapBottom', 'half flap flap--bottom'],
+    ]) {
+      const half = document.createElement('div');
+      half.className = cls;
+      const cv = document.createElement('canvas');
+      half.appendChild(cv);
+      el.appendChild(half);
+      layers[key] = cv.getContext('2d');
+    }
+
+    const card = {
+      el,
+      layers,
+      seed: cards.length * 1.7,
+      current: -1,
+      previous: -1,
+      flipping: false,
+      timer: 0,
+      finish() {
+        clearTimeout(card.timer);
+        card.flipping = false;
+        card.previous = card.current;
+        el.classList.remove('is-flipping');
+      },
+      set(value, animate) {
+        if (value === card.current) return;
+        if (card.flipping) card.finish();
+        if (!animate || card.current < 0 || reduceMotion) {
+          card.current = value;
+          card.previous = value;
+          return;
+        }
+        // Classic split-flap: the top of the new digit waits behind a flap
+        // showing the old top; that flap falls, then a second flap carrying
+        // the new bottom lands over the old bottom.
+        card.previous = card.current;
+        card.current = value;
+        card.flipping = true;
+        void el.offsetWidth;
+        el.classList.add('is-flipping');
+        card.timer = setTimeout(card.finish, FLIP_MS);
+      },
+      draw(t) {
+        drawCardDigit(layers.top, card.current, t, card.seed);
+        drawCardDigit(layers.bottom, card.previous, t, card.seed);
+        if (card.flipping) {
+          drawCardDigit(layers.flapTop, card.previous, t, card.seed);
+          drawCardDigit(layers.flapBottom, card.current, t, card.seed);
+        }
+      },
+    };
+    cards.push(card);
+    return card;
+  }
+
+  function drawCardDigit(g, digit, t, seed) {
+    const w = cardW * cardDpr;
+    const h = cardH * cardDpr;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (digit < 0 || !atlas) return;
+
+    const cell = ATLAS_CELL;
+    const points = digitPoints[digit];
+    const spinT = t * SPIN_SCALE;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const size = p.size * w;
+      const ang = p.rot + 0.25 * Math.sin(p.rotV * spinT + p.flip + seed);
+      const flip = spinScaleX(p.flip + seed + p.flipV * spinT);
+      const c = Math.cos(ang) * size;
+      const s = Math.sin(ang) * size;
+      g.setTransform(c * flip, s * flip, -s, c, p.x * w, p.y * h);
+      // Each big numeral is drawn with small copies of itself.
+      g.drawImage(atlas, digit * cell, p.row * cell, cell, cell, -0.5, -0.5, 1, 1);
+    }
+  }
+
+  function resizeCards() {
+    if (!cards.length) return;
+    const rect = cards[0].el.getBoundingClientRect();
+    cardW = rect.width;
+    cardH = rect.height;
+    cardDpr = Math.min(window.devicePixelRatio || 1, 3);
+    for (const card of cards) {
+      for (const key in card.layers) {
+        const cv = card.layers[key].canvas;
+        cv.width = Math.round(cardW * cardDpr);
+        cv.height = Math.round(cardH * cardDpr);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Countdown
+   * ------------------------------------------------------------------ */
+
+  const countdownEl = document.getElementById('countdown');
+  const kickerEl = document.getElementById('kicker');
+  const srTimeEl = document.getElementById('sr-time');
+  const datesEl = document.getElementById('dates');
+  const datesGone = document.getElementById('dates-gone');
+  const datesLeft = document.getElementById('dates-left');
+  const datesNow = document.getElementById('dates-now');
+  const datesTarget = document.getElementById('dates-target');
+
+  const dateFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const units = [];
+  let lastSecond = -1;
+
+  function remaining(nowMs) {
+    const total = Math.max(0, Math.floor((TARGET.getTime() - nowMs) / 1000));
+    return {
+      total,
+      days: Math.floor(total / 86400),
+      hours: Math.floor(total / 3600) % 24,
+      minutes: Math.floor(total / 60) % 60,
+      seconds: total % 60,
+    };
+  }
+
+  function buildCountdown() {
+    const first = remaining(Date.now());
+    const layout = [
+      ['days', 'Days', Math.max(2, String(first.days).length)],
+      ['hours', 'Hours', 2],
+      ['minutes', 'Minutes', 2],
+      ['seconds', 'Seconds', 2],
+    ];
+    for (const [key, label, digits] of layout) {
+      const unit = document.createElement('div');
+      unit.className = 'unit';
+      const row = document.createElement('div');
+      row.className = 'unit__cards';
+      const unitCards = [];
+      for (let i = 0; i < digits; i++) {
+        const card = makeCard();
+        row.appendChild(card.el);
+        unitCards.push(card);
+      }
+      const caption = document.createElement('span');
+      caption.className = 'unit__label';
+      caption.textContent = label;
+      unit.appendChild(row);
+      unit.appendChild(caption);
+      countdownEl.appendChild(unit);
+      units.push({ key, cards: unitCards });
+    }
+    datesTarget.textContent = dateFormat.format(TARGET);
+  }
+
+  function updateCountdown(animate) {
+    const nowMs = Date.now();
+    const left = remaining(nowMs);
+    if (left.total === lastSecond) return;
+    lastSecond = left.total;
+
+    for (const unit of units) {
+      const text = String(left[unit.key]).padStart(unit.cards.length, '0').slice(-unit.cards.length);
+      unit.cards.forEach((card, i) => card.set(text.charCodeAt(i) - 48, animate));
+    }
+
+    // The two dates: the line between today and the 13th shrinks as time passes.
+    const span = TARGET.getTime() - SINCE.getTime();
+    const progress = clamp((nowMs - SINCE.getTime()) / span);
+    datesGone.style.flexGrow = String(progress);
+    datesLeft.style.flexGrow = String(1 - progress);
+
+    if (left.total === 0) {
+      datesEl.classList.add('is-done');
+      kickerEl.textContent = 'No more counting. 13 December is here';
+      srTimeEl.textContent = '13 December 2026 is here.';
+      return;
+    }
+
+    datesNow.textContent = dateFormat.format(new Date(nowMs));
+    srTimeEl.textContent =
+      `${left.days} days, ${left.hours} hours, ${left.minutes} minutes and ` +
+      `${left.seconds} seconds until 13 December 2026.`;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Boot + main loop
+   * ------------------------------------------------------------------ */
+
+  let startTime = 0;
+  let lastFrame = 0;
+
+  function frame(now) {
+    const t = (now - startTime) / 1000;
+    const elapsed = now - lastFrame;
+    const dt = Math.min(0.05, elapsed / 1000);
+    lastFrame = now;
+
+    updateCountdown(true);
+    drawBouquet(t, dt);
+    for (const card of cards) card.draw(t);
+
+    // Give the device a few seconds, then thin the bouquet if it falls below ~25 fps.
+    // (The bar sits under 30 fps so battery-saver frame caps do not trigger it.)
+    if (t > 4 && elapsed < 250) {
+      frameTimeSum += elapsed;
+      if (++frameCount >= 60) {
+        const average = frameTimeSum / frameCount;
+        if (average > 40 && lodLimit > 0.45) lodLimit -= 0.1;
+        frameCount = 0;
+        frameTimeSum = 0;
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  function start() {
+    atlas = buildAtlas('"Cormorant Lining Digits", "Times New Roman", Times, serif');
+
+    buildBouquet();
+    measureBouquet();
+    const n = particles.length;
+    order = Array.from({ length: n }, (_, i) => i);
+    depth = new Float32Array(n);
+    screenX = new Float32Array(n);
+    screenY = new Float32Array(n);
+    screenS = new Float32Array(n);
+    screenA = new Float32Array(n);
+
+    buildDigitPoints();
+    buildCountdown();
+    updateCountdown(false);
+
+    resizeCanvas();
+    resizeCards();
+    window.addEventListener('resize', () => {
+      resizeCanvas();
+      resizeCards();
+    });
+    bindDrag();
+
+    startTime = performance.now();
+    lastFrame = startTime;
+    requestAnimationFrame(frame);
+  }
+
+  // The glyph sprites are drawn with the page's serif, so wait for it (briefly).
+  const fontReady =
+    document.fonts && document.fonts.load
+      ? Promise.race([
+          document.fonts.load('700 40px "Cormorant Lining Digits"', '0123456789'),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]).catch(() => {})
+      : Promise.resolve();
+
+  fontReady.then(start);
+})();

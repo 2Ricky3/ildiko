@@ -1,0 +1,449 @@
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/cormorant-garamond-latin-500-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/cormorant-garamond-latin-500-normal.woff2") format("woff2");
+}
+
+/* Digits 0-9 only, bold, with lining figures baked in. The canvases draw every
+   number particle with this face. */
+@font-face {
+  font-family: "Cormorant Lining Digits";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/cormorant-garamond-lining-digits-700.woff2") format("woff2");
+}
+
+:root {
+  --bg: #0b0609;
+  --ink: #f8e9e2;
+  --muted: #b58d98;
+  --rose: #ff9db5;
+  --line: rgba(255, 173, 196, 0.22);
+  --card-top: #251720;
+  --card-bottom: #190f16;
+  --serif: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  --cw: clamp(34px, 9.4vw, 84px);
+  --ch: calc(var(--cw) * 1.4);
+  --card-gap: clamp(3px, 0.8vw, 6px);
+  --group-gap: clamp(8px, 2.2vw, 22px);
+  --flip-half: 280ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow-x: hidden;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(120% 80% at 50% 110%, rgba(92, 24, 52, 0.38), transparent 60%),
+    radial-gradient(90% 60% at 50% -10%, rgba(60, 22, 58, 0.35), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+#bouquet {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+main {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-areas:
+    "title"
+    "stage"
+    "count";
+  grid-template-rows: auto minmax(340px, 1fr) auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(22px, 4.5vh, 52px) 16px clamp(22px, 4vh, 44px);
+  text-align: center;
+}
+
+.title-block {
+  grid-area: title;
+}
+
+h1 {
+  margin: 0;
+  font-style: italic;
+  font-weight: 500;
+  font-size: clamp(2.7rem, 9.5vw, 5.6rem);
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  text-shadow: 0 0 42px rgba(255, 120, 160, 0.28);
+}
+
+h1 em {
+  font-style: inherit;
+  background: linear-gradient(100deg, #ffd9c7 0%, #ff9db5 45%, #ff6f91 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* Italic overhang of the last glyph is clipped by background-clip without this. */
+  padding-right: 0.12em;
+  margin-right: -0.12em;
+}
+
+.stage {
+  grid-area: stage;
+  min-height: 340px;
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.stage.is-dragging {
+  cursor: grabbing;
+}
+
+.count-block {
+  grid-area: count;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 2.4vh, 22px);
+}
+
+.kicker {
+  margin: 0;
+  font-size: clamp(0.72rem, 2.6vw, 0.86rem);
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-wrap: balance;
+  font-variant-numeric: lining-nums;
+}
+
+/* ---------- Flip countdown ---------- */
+
+.countdown {
+  display: flex;
+  justify-content: center;
+  gap: var(--group-gap);
+}
+
+.unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.unit__cards {
+  display: flex;
+  gap: var(--card-gap);
+}
+
+.unit__label {
+  font-size: clamp(0.62rem, 2.2vw, 0.76rem);
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card {
+  position: relative;
+  width: var(--cw);
+  height: var(--ch);
+  border-radius: calc(var(--cw) * 0.13);
+  perspective: calc(var(--cw) * 6);
+  box-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(255, 173, 196, 0.1),
+    0 0 34px -10px rgba(255, 110, 150, 0.28);
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: rgba(5, 2, 4, 0.85);
+  box-shadow: 0 1px 0 rgba(255, 190, 210, 0.06);
+  pointer-events: none;
+}
+
+.half {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.half canvas {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 200%;
+  display: block;
+}
+
+.half--top,
+.flap--top {
+  top: 0;
+  border-radius: calc(var(--cw) * 0.13) calc(var(--cw) * 0.13) 0 0;
+  background: linear-gradient(180deg, #2b1a25 0%, var(--card-top) 100%);
+}
+
+.half--bottom,
+.flap--bottom {
+  bottom: 0;
+  border-radius: 0 0 calc(var(--cw) * 0.13) calc(var(--cw) * 0.13);
+  background: linear-gradient(180deg, var(--card-bottom) 0%, #1e121a 100%);
+}
+
+.half--top canvas,
+.flap--top canvas {
+  top: 0;
+}
+
+.half--bottom canvas,
+.flap--bottom canvas {
+  bottom: 0;
+}
+
+.flap {
+  display: none;
+  z-index: 3;
+}
+
+.flap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.card.is-flipping .flap {
+  display: block;
+}
+
+.card.is-flipping .flap--top {
+  transform-origin: 50% 100%;
+  animation: flap-top var(--flip-half) cubic-bezier(0.5, 0, 0.9, 0.6) forwards;
+}
+
+.card.is-flipping .flap--bottom {
+  transform-origin: 50% 0;
+  transform: rotateX(90deg);
+  animation: flap-bottom var(--flip-half) cubic-bezier(0.15, 0.55, 0.35, 1) var(--flip-half) forwards;
+}
+
+.card.is-flipping .flap--top::after {
+  animation: shade-in var(--flip-half) ease-in forwards;
+}
+
+.card.is-flipping .flap--bottom::after {
+  opacity: 0.55;
+  animation: shade-out var(--flip-half) ease-out var(--flip-half) forwards;
+}
+
+@keyframes flap-top {
+  to {
+    transform: rotateX(-90deg);
+  }
+}
+
+@keyframes flap-bottom {
+  from {
+    transform: rotateX(90deg);
+  }
+  to {
+    transform: rotateX(0deg);
+  }
+}
+
+@keyframes shade-in {
+  to {
+    opacity: 0.55;
+  }
+}
+
+@keyframes shade-out {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---------- The two dates, drawing closer ---------- */
+
+.dates {
+  display: flex;
+  align-items: center;
+  width: min(100%, 30rem);
+  gap: 10px;
+  font-size: clamp(0.92rem, 3.2vw, 1.05rem);
+  white-space: nowrap;
+}
+
+.dates__gone,
+.dates__left {
+  height: 1px;
+  min-width: 0;
+  flex: 0 1 0%;
+}
+
+.dates__gone {
+  background: linear-gradient(90deg, transparent, rgba(255, 173, 196, 0.16));
+}
+
+.dates__left {
+  min-width: 14px;
+  background: linear-gradient(90deg, var(--rose), rgba(255, 157, 181, 0.35));
+  box-shadow: 0 0 10px rgba(255, 120, 160, 0.6);
+}
+
+.dates__label--now {
+  color: var(--ink);
+}
+
+.dates__label--target {
+  color: var(--rose);
+  font-style: italic;
+}
+
+/* Once the day arrives there is no distance left to draw. */
+.dates.is-done {
+  width: auto;
+}
+
+.dates.is-done > :not(.dates__label--target) {
+  display: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.noscript {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ---------- Narrow screens: a 2 x 2 clock so the cards stay large ---------- */
+
+@media (max-width: 560px) {
+  :root {
+    --cw: clamp(48px, 17vw, 72px);
+    --card-gap: 5px;
+  }
+
+  .countdown {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 18px clamp(18px, 7vw, 34px);
+  }
+}
+
+/* ---------- Wide screens: bouquet on the left, words and clock on the right ---------- */
+
+@media (min-width: 960px) and (min-aspect-ratio: 5/4) {
+  :root {
+    --cw: clamp(40px, 4.85vw, 96px);
+    --card-gap: clamp(3px, 0.4vw, 6px);
+    --group-gap: clamp(10px, 1.3vw, 24px);
+  }
+
+  main {
+    grid-template-areas:
+      "stage title"
+      "stage count";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    grid-template-rows: 0.82fr 1fr;
+    column-gap: clamp(8px, 2vw, 40px);
+    row-gap: clamp(22px, 4vh, 44px);
+    height: 100vh;
+    height: 100svh;
+    min-height: 560px;
+    padding: 24px clamp(28px, 5vw, 96px) 24px clamp(16px, 3.2vw, 64px);
+    text-align: left;
+  }
+
+  .title-block {
+    align-self: end;
+  }
+
+  h1 {
+    font-size: clamp(3.4rem, 6.1vw, 7.4rem);
+  }
+
+  .stage {
+    min-height: 0;
+  }
+
+  .count-block {
+    align-self: start;
+    align-items: flex-start;
+  }
+
+  .countdown {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.is-flipping .flap {
+    display: none;
+    animation: none;
+  }
+}
