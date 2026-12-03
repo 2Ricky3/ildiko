@@ -759,6 +759,7 @@
   let morphing = false;
   let morphStart = 0;
   const MORPH_SECONDS = reduceMotion ? 0.01 : 2.8;
+  let bouquetReforming = false;
 
   // Sheds a share of the particles if the device cannot keep up.
   let lodLimit = 1;
@@ -837,7 +838,32 @@
       let cr = cosR;
       let sr = sinR;
 
-      if (p.free && m < 0.001) {
+      if (p.knocked) {
+        // Boss hit this number — it flies off, then drifts home when the fight ends.
+        if (bouquetReforming) {
+          p.reformT = (p.reformT || 0) + dt;
+          const u = easeInOutCubic(p.reformT / 1.2);
+          x = lerp(p.kx, p.ox + (p.x - p.ox), u);
+          y = lerp(p.ky, p.oy + (p.y - p.oy), u);
+          z = lerp(p.kz, p.oz + (p.z - p.oz), u);
+          if (u >= 1) {
+            p.knocked = false;
+            p.reformT = 0;
+          }
+        } else {
+          p.kvy -= 0.35 * dt;
+          p.kvx *= Math.pow(0.992, dt * 60);
+          p.kvy *= Math.pow(0.992, dt * 60);
+          p.kvz *= Math.pow(0.992, dt * 60);
+          p.kx += p.kvx * dt;
+          p.ky += p.kvy * dt;
+          p.kz += p.kvz * dt;
+          x = p.kx;
+          y = p.ky;
+          z = p.kz;
+        }
+        alpha *= 0.92;
+      } else if (p.free && m < 0.001) {
         const fall = (p.speed * t + p.phase) % 3;
         y = 1.55 - fall;
         x = p.x + Math.sin(t * 0.4 + p.rot) * 0.08;
@@ -846,7 +872,7 @@
         cr = cosD;
         sr = sinD;
       } else {
-        const e = reduceMotion || m > 0 ? 1 : easeOutCubic((t - p.delay) / 1.15);
+        const e = reduceMotion || m > 0 || boss.active ? 1 : easeOutCubic((t - p.delay) / 1.15);
         if (e <= 0) {
           screenA[i] = 0;
           depth[i] = 0;
@@ -1418,7 +1444,7 @@
     active: false,
     used: false, // once per page load — never respawns until refresh
     hp: 0,
-    maxHp: smallScreen ? 28 : 40,
+    maxHp: smallScreen ? 8 : 10,
     x: 0,
     y: 0,
     vx: 0,
@@ -1428,16 +1454,157 @@
     scale: smallScreen ? 2.4 : 3.2,
     flash: 0,
     shake: 0,
+    attackCd: 0,
+    diving: false,
   };
 
-  const bossBurst = []; // bees that fly out when the boss dies
+  const bossBurst = []; // bees from the boss itself
+  const victoryFlowers = []; // flower bursts that pop on defeat
+  const titleBees = []; // bees that linger around the title after victory
+  const floatCards = []; // countdown cards drifting in zero-g
+  let cardsZeroG = false;
 
   function setBossHud() {
     const ratio = boss.maxHp ? boss.hp / boss.maxHp : 0;
     bossFill.style.transform = `scaleX(${Math.max(0, ratio)})`;
     bossHealthText.textContent = `Boss bee health ${Math.max(0, boss.hp)} of ${boss.maxHp}`;
-    if (boss.hp <= 0) {
-      bossHud.hidden = true;
+    if (boss.hp <= 0) bossHud.hidden = true;
+  }
+
+  function knockBouquetNumbers(strength) {
+    // Convert boss screen position into bouquet space and blast nearby numbers away.
+    const strengthScale = strength || 1;
+    let hit = 0;
+    const budget = Math.round((smallScreen ? 90 : 140) * strengthScale);
+    for (const p of particles) {
+      if (p.free || p.knocked) continue;
+      if (p.role !== 'flower' && p.role !== 'sprig' && Math.random() > 0.55) continue;
+      const homeX = p.ox + (p.x - p.ox);
+      const homeY = p.oy + (p.y - p.oy);
+      const homeZ = p.oz + (p.z - p.oz);
+      p.knocked = true;
+      p.reformT = 0;
+      p.kx = homeX;
+      p.ky = homeY;
+      p.kz = homeZ;
+      const a = Math.random() * TAU;
+      const up = 0.8 + Math.random() * 1.6;
+      p.kvx = Math.cos(a) * (1.2 + Math.random() * 2.4) * strengthScale;
+      p.kvy = up * strengthScale;
+      p.kvz = Math.sin(a) * (1.2 + Math.random() * 2.4) * strengthScale;
+      hit += 1;
+      if (hit >= budget) break;
+    }
+  }
+
+  function reformBouquet() {
+    bouquetReforming = true;
+    for (const p of particles) {
+      if (!p.knocked) continue;
+      p.reformT = 0;
+    }
+    window.setTimeout(() => {
+      bouquetReforming = false;
+      for (const p of particles) {
+        if (p.knocked) {
+          p.knocked = false;
+          p.reformT = 0;
+        }
+      }
+    }, reduceMotion ? 400 : 1400);
+  }
+
+  function spawnVictoryFlowers(originX, originY) {
+    const count = reduceMotion ? 10 : smallScreen ? 18 : 26;
+    const ramps = ['crimson', 'pink', 'blush', 'peach', 'lilac'];
+    for (let i = 0; i < count; i++) {
+      const a = ((i + Math.random()) / count) * TAU;
+      const speed = 120 + Math.random() * 380;
+      victoryFlowers.push({
+        x: originX,
+        y: originY,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 140,
+        age: 0,
+        life: 1.6 + Math.random() * 1.1,
+        scale: 0.55 + Math.random() * 0.55,
+        wing: Math.random() * TAU,
+        digits: Array.from({ length: 10 }, () => ({
+          dx: (Math.random() - 0.5) * 36,
+          dy: (Math.random() - 0.5) * 36,
+          digit: (Math.random() * 10) | 0,
+          row: rowFor(ramps[(Math.random() * ramps.length) | 0], 0.4 + Math.random() * 0.6),
+          rot: Math.random() * TAU,
+        })),
+      });
+    }
+  }
+
+  function spawnTitleBees() {
+    const rect = titleEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const count = reduceMotion ? 10 : smallScreen ? 18 : 28;
+    titleBees.length = 0;
+    for (let i = 0; i < count; i++) {
+      titleBees.push({
+        angle: (i / count) * TAU,
+        radius: 48 + Math.random() * Math.max(70, rect.width * 0.55),
+        speed: 0.35 + Math.random() * 0.75,
+        cx,
+        cy: cy + 8,
+        facing: 1,
+        wing: Math.random() * TAU,
+        wingV: 16 + Math.random() * 18,
+        scale: 0.35 + Math.random() * 0.35,
+        bob: Math.random() * TAU,
+      });
+    }
+  }
+
+  function releaseCardsToZeroG() {
+    if (cardsZeroG) return;
+    cardsZeroG = true;
+    document.body.classList.add('zero-g');
+    floatCards.length = 0;
+    for (const card of cards) {
+      const r = card.el.getBoundingClientRect();
+      card.el.classList.add('is-floating');
+      card.el.style.left = `${r.left}px`;
+      card.el.style.top = `${r.top}px`;
+      card.el.style.width = `${r.width}px`;
+      card.el.style.height = `${r.height}px`;
+      floatCards.push({
+        el: card.el,
+        x: r.left,
+        y: r.top,
+        vx: (Math.random() - 0.5) * 120,
+        vy: (Math.random() - 0.5) * 120,
+        rot: (Math.random() - 0.5) * 18,
+        vr: (Math.random() - 0.5) * 50,
+      });
+    }
+  }
+
+  function updateFloatCards(dt) {
+    if (!cardsZeroG) return;
+    for (const f of floatCards) {
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.rot += f.vr * dt;
+      // Soft wrap — anti-gravity, no floor.
+      if (f.x < -80) f.x = viewW + 40;
+      if (f.x > viewW + 80) f.x = -40;
+      if (f.y < -80) f.y = viewH + 40;
+      if (f.y > viewH + 80) f.y = -40;
+      // Gentle drift changes.
+      f.vx += (Math.random() - 0.5) * 40 * dt;
+      f.vy += (Math.random() - 0.5) * 40 * dt;
+      f.vx = clamp(f.vx, -160, 160);
+      f.vy = clamp(f.vy, -160, 160);
+      f.el.style.left = `${f.x}px`;
+      f.el.style.top = `${f.y}px`;
+      f.el.style.transform = `rotate(${f.rot}deg)`;
     }
   }
 
@@ -1446,60 +1613,83 @@
     boss.used = true;
     boss.active = true;
     boss.hp = boss.maxHp;
-    boss.x = viewW * 0.5;
-    boss.y = Math.min(viewH * 0.42, 360);
-    boss.vx = 90;
-    boss.vy = 0;
+    boss.x = viewW * 0.72;
+    boss.y = Math.min(viewH * 0.35, 300);
+    boss.vx = -120;
+    boss.vy = 40;
     boss.flash = 0;
     boss.shake = 0;
+    boss.attackCd = 0.6;
+    boss.diving = false;
+    bouquetReforming = false;
+
+    // Fight the bouquet, not the ring.
+    if (bee.ring || morph > 0.05) {
+      bee.ring = false;
+      morphFrom = morph;
+      morphTarget = 0;
+      morphing = true;
+      morphStart = (performance.now() - startTime) / 1000;
+      setTitleForState(false);
+    }
+
     bossSummon.hidden = true;
     bossSummon.classList.remove('is-visible');
     bossHud.hidden = false;
     bossHit.hidden = false;
     setBossHud();
-    // Scroll up a little so the fight is on screen.
     window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
   }
 
   function defeatBoss() {
+    const ox = boss.x;
+    const oy = boss.y;
     boss.active = false;
     boss.hp = 0;
+    boss.diving = false;
     bossHit.hidden = true;
     bossHud.hidden = true;
     setBossHud();
 
-    const count = reduceMotion ? 18 : smallScreen ? 36 : 55;
-    for (let i = 0; i < count; i++) {
-      const a = ((i + Math.random()) / count) * TAU;
-      const speed = 180 + Math.random() * 640;
+    // Boss body breaks into bees.
+    const beeCount = reduceMotion ? 14 : smallScreen ? 24 : 34;
+    for (let i = 0; i < beeCount; i++) {
+      const a = ((i + Math.random()) / beeCount) * TAU;
+      const speed = 160 + Math.random() * 520;
       bossBurst.push({
-        x: boss.x,
-        y: boss.y,
+        x: ox,
+        y: oy,
         vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed - 80,
+        vy: Math.sin(a) * speed - 60,
         facing: Math.cos(a) >= 0 ? 1 : -1,
         wing: Math.random() * TAU,
         wingV: 18 + Math.random() * 22,
-        scale: 0.3 + Math.random() * 0.55,
+        scale: 0.28 + Math.random() * 0.5,
         age: 0,
-        life: 1.4 + Math.random() * 1.4,
+        life: 1.2 + Math.random() * 1.2,
       });
     }
+
+    spawnVictoryFlowers(ox, oy);
+    reformBouquet();
+    spawnTitleBees();
+    releaseCardsToZeroG();
   }
 
   function hitBoss() {
     if (!boss.active || boss.hp <= 0) return;
     boss.hp -= 1;
     boss.flash = 0.18;
-    boss.shake = 10;
-    boss.vx += (Math.random() - 0.5) * 420;
-    boss.vy -= 80 + Math.random() * 120;
+    boss.shake = 12;
+    boss.vx += (Math.random() - 0.5) * 380;
+    boss.vy -= 70 + Math.random() * 100;
+    // A tap also shakes a few petals free.
+    knockBouquetNumbers(0.45);
     setBossHud();
     if (boss.hp <= 0) defeatBoss();
   }
 
   function updateBoss(dt) {
-    // Summon button visibility while scrolling.
     if (!boss.used && bossSummon && !bossSummon.hidden) {
       const rect = bossZone.getBoundingClientRect();
       const onScreen = rect.top < viewH * 0.85 && rect.bottom > viewH * 0.15;
@@ -1510,10 +1700,35 @@
       boss.wing += dt * 26;
       boss.flash = Math.max(0, boss.flash - dt);
       boss.shake = Math.max(0, boss.shake - dt * 28);
-      boss.vy += Math.sin(performance.now() / 420) * 8 * dt;
+      boss.attackCd -= dt;
+
+      if (!boss.diving && boss.attackCd <= 0) {
+        boss.diving = true;
+      }
+
+      if (boss.diving) {
+        const tx = viewCx;
+        const ty = viewCy;
+        const dx = tx - boss.x;
+        const dy = ty - boss.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        boss.vx += (dx / dist) * 900 * dt;
+        boss.vy += (dy / dist) * 900 * dt;
+        if (dist < 90) {
+          knockBouquetNumbers(1);
+          boss.diving = false;
+          boss.attackCd = reduceMotion ? 1.6 : 1.15;
+          boss.vx = -boss.vx * 0.7 + (Math.random() - 0.5) * 200;
+          boss.vy = -Math.abs(boss.vy) * 0.5 - 120;
+        }
+      } else {
+        boss.vy += Math.sin(performance.now() / 380) * 18 * dt;
+      }
+
+      boss.vx *= Math.pow(0.985, dt * 60);
+      boss.vy *= Math.pow(0.985, dt * 60);
       boss.x += boss.vx * dt;
       boss.y += boss.vy * dt;
-      boss.vy *= Math.pow(0.92, dt * 60);
 
       const pad = 70;
       if (boss.x < pad) {
@@ -1530,8 +1745,7 @@
         boss.y = viewH - pad;
         boss.vy = -Math.abs(boss.vy) * 0.4;
       }
-      if (Math.abs(boss.vx) < 40) boss.vx = 70 * (boss.facing >= 0 ? 1 : -1);
-      boss.facing = boss.vx >= 0 ? 1 : -1;
+      if (Math.abs(boss.vx) > 12) boss.facing = boss.vx >= 0 ? 1 : -1;
 
       const jx = (Math.random() - 0.5) * boss.shake;
       const jy = (Math.random() - 0.5) * boss.shake;
@@ -1541,13 +1755,45 @@
     for (let i = bossBurst.length - 1; i >= 0; i--) {
       const b = bossBurst[i];
       b.age += dt;
-      b.vy += 240 * dt;
+      b.vy += 220 * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.wing += dt * b.wingV;
       if (Math.abs(b.vx) > 16) b.facing = b.vx >= 0 ? 1 : -1;
       if (b.age >= b.life) bossBurst.splice(i, 1);
     }
+
+    for (let i = victoryFlowers.length - 1; i >= 0; i--) {
+      const f = victoryFlowers[i];
+      f.age += dt;
+      f.vy += 280 * dt;
+      f.vx *= Math.pow(0.99, dt * 60);
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.wing += dt * 4;
+      if (f.age >= f.life) victoryFlowers.splice(i, 1);
+    }
+
+    // Keep title bees orbiting the current title position.
+    if (titleBees.length) {
+      const rect = titleEl.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      for (const b of titleBees) {
+        b.cx = cx;
+        b.cy = cy + 6;
+        b.angle += b.speed * dt;
+        b.wing += dt * b.wingV;
+        b.bob += dt * 3;
+        const x = b.cx + Math.cos(b.angle) * b.radius;
+        const y = b.cy + Math.sin(b.angle) * b.radius * 0.42 + Math.sin(b.bob) * 6;
+        b.x = x;
+        b.y = y;
+        b.facing = Math.cos(b.angle) >= 0 ? 1 : -1;
+      }
+    }
+
+    updateFloatCards(dt);
   }
 
   function drawBoss() {
@@ -1563,10 +1809,30 @@
       else if (b.age > b.life - 0.45) fade = (b.life - b.age) / 0.45;
       drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, fade);
     }
+    // Flower pops: little clouds of coloured number-petals.
+    for (const f of victoryFlowers) {
+      let fade = 1;
+      if (f.age < 0.1) fade = f.age / 0.1;
+      else if (f.age > f.life - 0.5) fade = (f.life - f.age) / 0.5;
+      const cell = ATLAS_CELL;
+      for (const d of f.digits) {
+        const size = 10 * f.scale * dpr;
+        const ang = d.rot + f.wing;
+        const c = Math.cos(ang) * size;
+        const s = Math.sin(ang) * size;
+        ctx.globalAlpha = fade * 0.95;
+        ctx.setTransform(c, s, -s, c, (f.x + d.dx) * dpr, (f.y + d.dy) * dpr);
+        ctx.drawImage(atlas, d.digit * cell, d.row * cell, cell, cell, -0.5, -0.5, 1, 1);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const b of titleBees) {
+      drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, 0.95);
+    }
   }
 
   function bindBoss() {
-    // Start hidden; reveal when the scroll zone is reached.
     bossSummon.hidden = false;
     bossSummon.classList.remove('is-visible');
 
