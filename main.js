@@ -746,8 +746,10 @@
   let lastDragT = 0;
   let pointerMoved = 0;
 
-  // 0 = bouquet, 1 = fully a ring. Filled when the bee is clicked.
+  // 0 = bouquet, 1 = fully a ring. Bee clicks toggle between the two.
   let morph = 0;
+  let morphFrom = 0;
+  let morphTarget = 0;
   let morphing = false;
   let morphStart = 0;
   const MORPH_SECONDS = reduceMotion ? 0.01 : 2.8;
@@ -773,9 +775,10 @@
 
   function drawBouquet(t, dt) {
     if (morphing) {
-      morph = easeInOutCubic((t - morphStart) / MORPH_SECONDS);
-      if (morph >= 1) {
-        morph = 1;
+      const u = easeInOutCubic((t - morphStart) / MORPH_SECONDS);
+      morph = lerp(morphFrom, morphTarget, u);
+      if (u >= 1) {
+        morph = morphTarget;
         morphing = false;
       }
     }
@@ -926,7 +929,8 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * Bee: flies around, trails "click me", and on click starts the morph
+   * Bee: floats upright, can be thrown, rarely says "click me", and
+   * toggles the bouquet <-> ring morph on a tap.
    * ------------------------------------------------------------------ */
 
   const beeBtn = document.getElementById('bee');
@@ -934,33 +938,44 @@
   const bee = {
     x: 0,
     y: 0,
-    angle: 0,
+    vx: 0,
+    vy: 0,
+    facing: 1,
     wing: 0,
     visible: false,
-    clicked: false,
+    mode: 'float', // float | drag | throw | return
+    ring: false,
     appearAt: reduceMotion ? 0.4 : 3.4,
     trail: [],
     trailAcc: 0,
+    pathT: 0,
+    dragMoved: 0,
+    dragSamples: [],
+    returnFrom: null,
+    returnTo: null,
+    returnAge: 0,
+    pointerId: null,
   };
 
-  function beePath(t) {
+  function beePath(pathT) {
     // A lazy figure-eight that wanders over the stage.
-    const u = t * 0.22;
+    const u = pathT * 0.22;
     const localX = Math.sin(u) * 0.42 * viewUnit;
     const localY = Math.sin(u * 2) * 0.28 * viewUnit - viewUnit * 0.08;
+    const dx = Math.cos(u) * 0.42;
     return {
       x: viewCx + localX,
       y: viewCy + localY,
-      angle: Math.atan2(Math.cos(u * 2) * 0.56, Math.cos(u) * 0.42),
+      facing: dx >= 0 ? 1 : -1,
     };
   }
 
-  function drawBeeBody(x, y, angle, wingPhase, scale) {
+  function drawBeeBody(x, y, facing, wingPhase, scale) {
     const s = scale * dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.translate(x * dpr, y * dpr);
-    ctx.rotate(angle);
-    ctx.scale(s, s);
+    // Stay upright: only mirror left/right, never tip with the flight path.
+    ctx.scale(s * facing, s);
 
     const flap = Math.sin(wingPhase) * 0.55;
     // Wings
@@ -1024,19 +1039,66 @@
     ctx.textBaseline = 'middle';
     for (const bit of bee.trail) {
       const fade = 1 - bit.age / bit.life;
-      ctx.globalAlpha = Math.pow(fade, 0.7) * bit.alpha;
+      ctx.globalAlpha = Math.pow(fade, 0.75) * bit.alpha;
       ctx.fillStyle = bit.color;
       ctx.font = bit.font;
       ctx.save();
       ctx.translate(bit.x, bit.y);
       ctx.rotate(bit.rot);
       ctx.shadowColor = bit.color;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 6;
       ctx.fillText(bit.text, 0, 0);
       ctx.restore();
     }
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
+  }
+
+  function maybeLeaveClickMe() {
+    // One soft label every few seconds — never a spam trail.
+    if (bee.mode !== 'float' || bee.trail.length > 0) return;
+    bee.trail.push({
+      x: bee.x,
+      y: bee.y - 36,
+      vx: 0,
+      vy: -10,
+      rot: 0,
+      age: 0,
+      life: 2.2,
+      text: 'click me',
+      alpha: 0.85,
+      font: 'italic 600 17px "Cormorant Garamond", Georgia, serif',
+      color: '#ffe0ea',
+    });
+  }
+
+  function clampBeeToViewport() {
+    const pad = 40;
+    const maxX = viewW - pad;
+    const maxY = viewH - pad;
+    if (bee.x < pad) {
+      bee.x = pad;
+      bee.vx = Math.abs(bee.vx) * 0.65;
+    } else if (bee.x > maxX) {
+      bee.x = maxX;
+      bee.vx = -Math.abs(bee.vx) * 0.65;
+    }
+    if (bee.y < pad) {
+      bee.y = pad;
+      bee.vy = Math.abs(bee.vy) * 0.55;
+    } else if (bee.y > maxY) {
+      bee.y = maxY;
+      bee.vy = -Math.abs(bee.vy) * 0.55;
+    }
+  }
+
+  function startBeeReturn() {
+    bee.mode = 'return';
+    bee.returnAge = 0;
+    bee.returnFrom = { x: bee.x, y: bee.y };
+    bee.returnTo = beePath(bee.pathT);
+    bee.vx = 0;
+    bee.vy = 0;
   }
 
   function updateBee(t, dt) {
@@ -1046,86 +1108,173 @@
     }
     bee.visible = true;
     beeBtn.hidden = false;
+    bee.wing += dt * (bee.mode === 'drag' ? 34 : 22);
 
-    const path = beePath(t - bee.appearAt);
-    bee.x = path.x;
-    bee.y = path.y;
-    bee.angle = path.angle;
-    bee.wing += dt * (bee.clicked ? 28 : 22);
+    if (bee.mode === 'float') {
+      bee.pathT += dt;
+      const path = beePath(bee.pathT);
+      bee.x = path.x;
+      bee.y = path.y;
+      bee.facing = path.facing;
 
-    beeBtn.style.transform = `translate(${bee.x}px, ${bee.y}px)`;
-
-    if (!bee.clicked) {
       bee.trailAcc += dt;
-      while (bee.trailAcc > 0.28) {
-        bee.trailAcc -= 0.28;
-        const back = bee.angle + Math.PI;
-        bee.trail.push({
-          x: bee.x + Math.cos(back) * 22 + (Math.random() - 0.5) * 8,
-          y: bee.y + Math.sin(back) * 22 + (Math.random() - 0.5) * 6,
-          vx: Math.cos(back) * 18 + (Math.random() - 0.5) * 10,
-          vy: Math.sin(back) * 18 - 20 + (Math.random() - 0.5) * 10,
-          rot: bee.angle * 0.15 + (Math.random() - 0.5) * 0.25,
-          age: 0,
-          life: 1.8 + Math.random() * 0.5,
-          text: 'click me',
-          alpha: 0.95,
-          font: 'italic 600 18px "Cormorant Garamond", Georgia, serif',
-          color: Math.random() < 0.5 ? '#ffe0ea' : '#ffe9b0',
-        });
+      if (bee.trailAcc > 2.8) {
+        bee.trailAcc = 0;
+        maybeLeaveClickMe();
       }
-    } else {
-      // After the click, leave a soft golden sparkle trail instead.
-      bee.trailAcc += dt;
-      while (bee.trailAcc > 0.14) {
-        bee.trailAcc -= 0.14;
-        bee.trail.push({
-          x: bee.x + (Math.random() - 0.5) * 16,
-          y: bee.y + (Math.random() - 0.5) * 12,
-          vx: (Math.random() - 0.5) * 20,
-          vy: -30 - Math.random() * 20,
-          rot: (Math.random() - 0.5) * 0.8,
-          age: 0,
-          life: 0.9,
-          text: '·',
-          alpha: 0.85,
-          font: '700 16px Georgia, serif',
-          color: '#ffe3a8',
-        });
+    } else if (bee.mode === 'drag') {
+      // Position is driven by the pointer handlers.
+      bee.trailAcc = 0;
+    } else if (bee.mode === 'throw') {
+      bee.vy += 520 * dt; // light gravity
+      bee.vx *= Math.pow(0.86, dt * 60);
+      bee.vy *= Math.pow(0.92, dt * 60);
+      bee.x += bee.vx * dt;
+      bee.y += bee.vy * dt;
+      if (Math.abs(bee.vx) > 12) bee.facing = bee.vx >= 0 ? 1 : -1;
+      clampBeeToViewport();
+      if (Math.hypot(bee.vx, bee.vy) < 45) startBeeReturn();
+    } else if (bee.mode === 'return') {
+      bee.returnAge += dt;
+      const u = easeInOutCubic(bee.returnAge / 0.7);
+      const path = beePath(bee.pathT);
+      bee.returnTo = path;
+      bee.x = lerp(bee.returnFrom.x, path.x, u);
+      bee.y = lerp(bee.returnFrom.y, path.y, u);
+      bee.facing = path.facing;
+      if (u >= 1) {
+        bee.mode = 'float';
+        bee.x = path.x;
+        bee.y = path.y;
       }
     }
 
+    beeBtn.style.transform = `translate(${bee.x}px, ${bee.y}px)`;
+    beeBtn.classList.toggle('is-dragging', bee.mode === 'drag');
+
     drawBeeTrail(dt);
-    drawBeeBody(bee.x, bee.y, bee.angle, bee.wing, smallScreen ? 0.92 : 1.05);
+    drawBeeBody(bee.x, bee.y, bee.facing, bee.wing, smallScreen ? 0.92 : 1.05);
   }
 
-  function beginMorph(nowT) {
-    if (bee.clicked) return;
-    bee.clicked = true;
-    beeBtn.setAttribute('aria-label', 'The bee has been clicked');
-    beeBtn.disabled = true;
-    beeBtn.style.pointerEvents = 'none';
-    morphing = true;
-    morphStart = nowT;
-    morph = reduceMotion ? 1 : 0;
-
+  function setTitleForState(toRing) {
     titleEl.classList.add('is-changing');
     window.setTimeout(() => {
-      titleEl.innerHTML = 'see you soon';
-      document.title = 'see you soon';
+      if (toRing) {
+        titleEl.innerHTML = 'see you soon';
+        document.title = 'see you soon';
+        stage.setAttribute(
+          'aria-label',
+          'A slowly turning ring made of numbers, with a diamond of flower numbers on top'
+        );
+      } else {
+        titleEl.innerHTML = 'I miss you, <em>Ildiko</em>';
+        document.title = 'I miss you, Ildiko';
+        stage.setAttribute(
+          'aria-label',
+          'A slowly turning bouquet of flowers made entirely of spinning numbers'
+        );
+      }
       titleEl.classList.remove('is-changing');
     }, reduceMotion ? 0 : 420);
+  }
 
-    stage.setAttribute(
+  function toggleMorph(nowT) {
+    const toRing = !bee.ring;
+    bee.ring = toRing;
+    morphFrom = morph;
+    morphTarget = toRing ? 1 : 0;
+    morphing = true;
+    morphStart = nowT;
+    if (reduceMotion) {
+      morph = morphTarget;
+      morphing = false;
+    }
+
+    beeBtn.setAttribute(
       'aria-label',
-      'A slowly turning ring made of numbers, with a diamond of flower numbers on top'
+      toRing ? 'Click the bee to bring the bouquet back' : 'Click the bee'
     );
+    setTitleForState(toRing);
   }
 
   function bindBee() {
+    const sampleVelocity = () => {
+      const samples = bee.dragSamples;
+      if (samples.length < 2) return { vx: 0, vy: 0 };
+      const latest = samples[samples.length - 1];
+      let earlier = samples[0];
+      for (let i = samples.length - 2; i >= 0; i--) {
+        if (latest.t - samples[i].t >= 40) {
+          earlier = samples[i];
+          break;
+        }
+      }
+      const dt = Math.max(16, latest.t - earlier.t) / 1000;
+      return {
+        vx: (latest.x - earlier.x) / dt,
+        vy: (latest.y - earlier.y) / dt,
+      };
+    };
+
+    beeBtn.addEventListener('pointerdown', (ev) => {
+      if (bee.mode === 'float' || bee.mode === 'return' || bee.mode === 'throw') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        bee.mode = 'drag';
+        bee.pointerId = ev.pointerId;
+        bee.dragMoved = 0;
+        bee.dragSamples = [{ x: ev.clientX, y: ev.clientY, t: performance.now() }];
+        bee.x = ev.clientX;
+        bee.y = ev.clientY;
+        bee.vx = 0;
+        bee.vy = 0;
+        bee.trail = [];
+        bee.trailAcc = 0;
+        beeBtn.style.cursor = 'grabbing';
+        if (beeBtn.setPointerCapture) beeBtn.setPointerCapture(ev.pointerId);
+      }
+    });
+
+    beeBtn.addEventListener('pointermove', (ev) => {
+      if (bee.mode !== 'drag' || ev.pointerId !== bee.pointerId) return;
+      const dx = ev.clientX - bee.x;
+      const dy = ev.clientY - bee.y;
+      bee.dragMoved += Math.hypot(dx, dy);
+      bee.x = ev.clientX;
+      bee.y = ev.clientY;
+      if (Math.abs(dx) > 0.5) bee.facing = dx >= 0 ? 1 : -1;
+      bee.dragSamples.push({ x: ev.clientX, y: ev.clientY, t: performance.now() });
+      if (bee.dragSamples.length > 8) bee.dragSamples.shift();
+    });
+
+    const endDrag = (ev) => {
+      if (bee.mode !== 'drag' || (ev && ev.pointerId !== bee.pointerId)) return;
+      const nowT = (performance.now() - startTime) / 1000;
+      const { vx, vy } = sampleVelocity();
+      const speed = Math.hypot(vx, vy);
+      bee.pointerId = null;
+      beeBtn.style.cursor = '';
+
+      // A short tap toggles the morph; a fling throws the bee.
+      if (bee.dragMoved < 12 && speed < 280) {
+        bee.mode = 'float';
+        toggleMorph(nowT);
+        return;
+      }
+
+      bee.mode = 'throw';
+      bee.vx = clamp(vx, -2200, 2200);
+      bee.vy = clamp(vy, -2200, 2200);
+      if (Math.abs(bee.vx) > 20) bee.facing = bee.vx >= 0 ? 1 : -1;
+    };
+
+    beeBtn.addEventListener('pointerup', endDrag);
+    beeBtn.addEventListener('pointercancel', endDrag);
+
+    // Avoid a leftover click after a drag on some browsers.
     beeBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
-      beginMorph((performance.now() - startTime) / 1000);
+      ev.stopPropagation();
     });
   }
 

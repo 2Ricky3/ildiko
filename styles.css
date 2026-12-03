@@ -152,9 +152,15 @@ h1 em {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  cursor: pointer;
-  touch-action: manipulation;
+  cursor: grab;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.bee.is-dragging {
+  cursor: grabbing;
 }
 
 .bee[hidden] {

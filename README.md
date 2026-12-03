@@ -71,7 +71,7 @@ When the countdown reaches zero the cards rest on zeros and the line above them 
 
 ### The bee
 
-After the bouquet blooms, a small bee flies a figure-eight over it and leaves a fading "click me" trail. Clicking the bee changes the title to **see you soon**, and the number particles morph into a ring whose diamond is made of the flower numbers. The bee keeps flying afterward.
+After the bouquet blooms, a small bee floats upright over the stage and occasionally whispers **click me**. Tap it to morph the bouquet into a ring (title becomes **see you soon**); tap again to bring the bouquet and the original title back. Hold and fling to throw it — it bounces around, then floats home again.
 
 ### Accessibility and motion
 
