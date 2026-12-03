@@ -1,4 +1,4 @@
-# I miss you, Hildiko
+# I miss you, Ildiko
 
 A single page: a slowly turning bouquet of flowers made entirely of spinning numbers, and a flip-card countdown to **13 December 2026** whose digits are built from the same numbers.
 
