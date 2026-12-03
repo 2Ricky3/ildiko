@@ -960,6 +960,66 @@
     pointerId: null,
   };
 
+  // Mini bees that burst out of the name when someone admits they miss her.
+  const nameBees = [];
+  let nameRestoreTimer = 0;
+
+  function explodeNameIntoBees(origin) {
+    const name = titleEl.querySelector('.name-btn');
+    if (!name || !origin) return;
+
+    name.classList.add('is-exploding');
+    window.clearTimeout(nameRestoreTimer);
+    nameRestoreTimer = window.setTimeout(() => {
+      const again = titleEl.querySelector('.name-btn');
+      if (again) again.classList.remove('is-exploding');
+    }, reduceMotion ? 500 : 2400);
+
+    const count = reduceMotion ? 10 : smallScreen ? 26 : 40;
+    for (let i = 0; i < count; i++) {
+      const a = ((i + Math.random()) / count) * TAU;
+      const speed = (reduceMotion ? 120 : 220) + Math.random() * (reduceMotion ? 180 : 560);
+      nameBees.push({
+        x: origin.x + (Math.random() - 0.5) * origin.w * 0.7,
+        y: origin.y + (Math.random() - 0.5) * origin.h * 0.55,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 120 - Math.random() * 160,
+        facing: Math.cos(a) >= 0 ? 1 : -1,
+        wing: Math.random() * TAU,
+        wingV: 20 + Math.random() * 24,
+        scale: 0.22 + Math.random() * 0.48,
+        life: (reduceMotion ? 0.9 : 1.7) + Math.random() * 1.3,
+        age: 0,
+      });
+    }
+  }
+
+  function updateNameBees(dt) {
+    for (let i = nameBees.length - 1; i >= 0; i--) {
+      const b = nameBees[i];
+      b.age += dt;
+      b.vy += 260 * dt;
+      b.vx *= Math.pow(0.988, dt * 60);
+      b.vy *= Math.pow(0.995, dt * 60);
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.wing += dt * b.wingV;
+      if (Math.abs(b.vx) > 18) b.facing = b.vx >= 0 ? 1 : -1;
+      if (b.age >= b.life || b.y > viewH + 80 || b.x < -80 || b.x > viewW + 80) {
+        nameBees.splice(i, 1);
+      }
+    }
+  }
+
+  function drawNameBees() {
+    for (const b of nameBees) {
+      let fade = 1;
+      if (b.age < 0.08) fade = b.age / 0.08;
+      else if (b.age > b.life - 0.5) fade = (b.life - b.age) / 0.5;
+      drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, fade);
+    }
+  }
+
   function beePath(pathT) {
     // A lazy figure-eight that wanders over the stage.
     const u = pathT * 0.22;
@@ -973,8 +1033,9 @@
     };
   }
 
-  function drawBeeBody(x, y, facing, wingPhase, scale) {
+  function drawBeeBody(x, y, facing, wingPhase, scale, alpha = 1) {
     const s = scale * dpr;
+    const base = clamp(alpha);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.translate(x * dpr, y * dpr);
     // Stay upright: only mirror left/right, never tip with the flight path.
@@ -982,7 +1043,7 @@
 
     const flap = Math.sin(wingPhase) * 0.55;
     // Wings
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.55 * base;
     ctx.fillStyle = 'rgba(230, 245, 255, 0.9)';
     ctx.beginPath();
     ctx.ellipse(-2, -10 - flap * 4, 9, 5.5, -0.5 - flap * 0.4, 0, TAU);
@@ -990,7 +1051,7 @@
     ctx.fill();
 
     // Body
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = base;
     ctx.fillStyle = '#f2c94c';
     ctx.beginPath();
     ctx.ellipse(0, 0, 14, 9, 0, 0, TAU);
@@ -1107,6 +1168,10 @@
   function updateBee(t, dt) {
     if (t < bee.appearAt) {
       beeBtn.hidden = true;
+      bee.visible = false;
+      // The name can still explode into bees before the main bee arrives.
+      updateNameBees(dt);
+      drawNameBees();
       return;
     }
     bee.visible = true;
@@ -1156,7 +1221,11 @@
     beeBtn.classList.toggle('is-dragging', bee.mode === 'drag');
 
     drawBeeTrail(dt);
-    drawBeeBody(bee.x, bee.y, bee.facing, bee.wing, smallScreen ? 0.92 : 1.05);
+    updateNameBees(dt);
+    drawNameBees();
+    if (bee.visible) {
+      drawBeeBody(bee.x, bee.y, bee.facing, bee.wing, smallScreen ? 0.92 : 1.05);
+    }
   }
 
   function setTitleForState(toRing) {
@@ -1222,7 +1291,19 @@
   }
 
   function answerMissYes() {
+    const name = titleEl.querySelector('.name-btn');
+    const rect = name ? name.getBoundingClientRect() : null;
+    const origin = rect
+      ? {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          w: rect.width,
+          h: rect.height,
+        }
+      : null;
     closeMissDialog();
+    // Wait a beat so the dialog is gone, then burst the name into bees.
+    window.requestAnimationFrame(() => explodeNameIntoBees(origin));
   }
 
   function bindMissPrompt() {
