@@ -313,52 +313,6 @@ h1 em {
   }
 }
 
-/* ---------- The two dates, drawing closer ---------- */
-
-.dates {
-  display: flex;
-  align-items: center;
-  width: min(100%, 30rem);
-  gap: 10px;
-  font-size: clamp(0.92rem, 3.2vw, 1.05rem);
-  white-space: nowrap;
-}
-
-.dates__gone,
-.dates__left {
-  height: 1px;
-  min-width: 0;
-  flex: 0 1 0%;
-}
-
-.dates__gone {
-  background: linear-gradient(90deg, transparent, rgba(255, 173, 196, 0.16));
-}
-
-.dates__left {
-  min-width: 14px;
-  background: linear-gradient(90deg, var(--rose), rgba(255, 157, 181, 0.35));
-  box-shadow: 0 0 10px rgba(255, 120, 160, 0.6);
-}
-
-.dates__label--now {
-  color: var(--ink);
-}
-
-.dates__label--target {
-  color: var(--rose);
-  font-style: italic;
-}
-
-/* Once the day arrives there is no distance left to draw. */
-.dates.is-done {
-  width: auto;
-}
-
-.dates.is-done > :not(.dates__label--target) {
-  display: none;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;

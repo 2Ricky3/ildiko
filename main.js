@@ -9,9 +9,6 @@
   // (Months are 0-based: 11 = December.)
   const TARGET = new Date(2026, 11, 13, 0, 0, 0);
 
-  // Where the "dates drawing closer" line starts measuring from.
-  const SINCE = new Date(2026, 11, 3, 0, 0, 0);
-
   const TAU = Math.PI * 2;
   const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
@@ -959,13 +956,6 @@
   const countdownEl = document.getElementById('countdown');
   const kickerEl = document.getElementById('kicker');
   const srTimeEl = document.getElementById('sr-time');
-  const datesEl = document.getElementById('dates');
-  const datesGone = document.getElementById('dates-gone');
-  const datesLeft = document.getElementById('dates-left');
-  const datesNow = document.getElementById('dates-now');
-  const datesTarget = document.getElementById('dates-target');
-
-  const dateFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   const units = [];
   let lastSecond = -1;
 
@@ -1007,7 +997,6 @@
       countdownEl.appendChild(unit);
       units.push({ key, cards: unitCards });
     }
-    datesTarget.textContent = dateFormat.format(TARGET);
   }
 
   function updateCountdown(animate) {
@@ -1021,20 +1010,12 @@
       unit.cards.forEach((card, i) => card.set(text.charCodeAt(i) - 48, animate));
     }
 
-    // The two dates: the line between today and the 13th shrinks as time passes.
-    const span = TARGET.getTime() - SINCE.getTime();
-    const progress = clamp((nowMs - SINCE.getTime()) / span);
-    datesGone.style.flexGrow = String(progress);
-    datesLeft.style.flexGrow = String(1 - progress);
-
     if (left.total === 0) {
-      datesEl.classList.add('is-done');
       kickerEl.textContent = 'No more counting. 13 December is here';
       srTimeEl.textContent = '13 December 2026 is here.';
       return;
     }
 
-    datesNow.textContent = dateFormat.format(new Date(nowMs));
     srTimeEl.textContent =
       `${left.days} days, ${left.hours} hours, ${left.minutes} minutes and ` +
       `${left.seconds} seconds until 13 December 2026.`;

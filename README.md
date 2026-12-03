@@ -8,7 +8,7 @@ Plain HTML, CSS and JavaScript. No framework, no build step, no dependencies, no
 
 | File | What it is |
 | --- | --- |
-| `index.html` | The page: title, the stage for the bouquet, the countdown, the date line. |
+| `index.html` | The page: title, the stage for the bouquet, the countdown. |
 | `styles.css` | Layout, typography, the flip-card bodies and the flip animation. |
 | `main.js` | The number-particle bouquet, the particle digits on the cards, and the countdown clock. |
 | `fonts/` | Cormorant Garamond (self-hosted, SIL Open Font License, see `fonts/OFL.txt`). |
@@ -36,10 +36,9 @@ At the top of `main.js`:
 
 ```js
 const TARGET = new Date(2026, 11, 13, 0, 0, 0); // months are 0-based, 11 = December
-const SINCE = new Date(2026, 11, 3, 0, 0, 0);
 ```
 
-`TARGET` is midnight at the start of 13 December **in the viewer's own time zone**. `SINCE` is where the line between "today" and "the 13th" starts measuring from. The visible wording of the date lives in `index.html` (the line above the cards) and in two strings in `main.js`.
+`TARGET` is midnight at the start of 13 December **in the viewer's own time zone**. The visible wording of the date lives in `index.html` (the line above the cards) and in two strings in `main.js`.
 
 ## How it works
 
@@ -68,7 +67,7 @@ Each card is the classic split-flap arrangement of four layers: the top and bott
 - **The flip:** when a digit changes, the top half immediately shows the new digit behind a flap that still shows the old top. That flap falls forward (CSS `rotateX` from 0 to -90 degrees), then a second flap carrying the new bottom half swings down over the old bottom (90 to 0 degrees). Both flaps darken as they turn. The particle canvases keep animating on the flaps mid-flip.
 - **The clock:** each animation frame compares the whole seconds left until `TARGET` with the last value shown; when it changes, days, hours, minutes and seconds are split out and only the cards whose digit changed are flipped.
 
-Below the cards, today's date and the 13th sit at either end of a line. The lit part of the line is the time still to go, and it shortens with every tick, so the two dates draw together. When the countdown reaches zero the cards rest on zeros and the line above them changes to say the day has come.
+When the countdown reaches zero the cards rest on zeros and the line above them changes to say the day has come.
 
 ### Accessibility and motion
 
