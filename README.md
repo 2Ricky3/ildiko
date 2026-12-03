@@ -73,6 +73,8 @@ When the countdown reaches zero the cards rest on zeros and the line above them 
 
 After the bouquet blooms, a small bee floats upright over the stage and occasionally whispers **click me**. Tap it to morph the bouquet into a ring (title becomes **see you soon**); tap again to bring the bouquet and the original title back. Hold and fling to throw it — it bounces around, then floats home again.
 
+Click the name **Ildiko** for a yes/no prompt. Saying yes bursts the name into bees that fly back and reform the letters. Scroll further down for a large **click me** button that summons a one-time boss bee with a health bar — tap it down and it explodes into bees (it will not come back until you refresh).
+
 ### Accessibility and motion
 
 The countdown is mirrored in a visually hidden line of text for screen readers. With "reduce motion" switched on in the operating system, the bouquet turns very slowly, the numbers barely spin, the cards change without the flip, and the ring morph is instantaneous.

@@ -428,7 +428,13 @@
   }
 
   function addRibbon() {
-    const opt = (shade) => ({ size: 0.066, ramp: 'gold', shade, delay: 0.95 + rand() * 0.3, role: 'ribbon' });
+    const opt = (shade) => ({
+      size: 0.066,
+      ramp: 'pink',
+      shade: Math.max(0.45, shade),
+      delay: 0.95 + rand() * 0.3,
+      role: 'ribbon',
+    });
 
     // The band around the stems.
     const perRing = Math.round(20 * Math.sqrt(DENSITY));
@@ -960,62 +966,149 @@
     pointerId: null,
   };
 
-  // Mini bees that burst out of the name when someone admits they miss her.
+  // Mini bees that burst out of the name, then fly back to spell it again.
   const nameBees = [];
   let nameRestoreTimer = 0;
+  let nameReforming = false;
+
+  function sampleNamePoints(origin, count) {
+    const scale = 2;
+    const w = Math.max(8, Math.ceil(origin.w * scale));
+    const h = Math.max(8, Math.ceil(origin.h * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#fff';
+    g.font = `italic 500 ${Math.round(origin.h * 0.82 * scale)}px "Cormorant Garamond", Georgia, serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('Ildiko', w / 2, h / 2 + origin.h * 0.04 * scale);
+    const data = g.getImageData(0, 0, w, h).data;
+    const hits = [];
+    const step = Math.max(2, Math.round(3 * scale));
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        if (data[(y * w + x) * 4 + 3] > 60) {
+          hits.push({
+            x: origin.x - origin.w / 2 + x / scale,
+            y: origin.y - origin.h / 2 + y / scale,
+          });
+        }
+      }
+    }
+    if (!hits.length) {
+      for (let i = 0; i < count; i++) {
+        hits.push({
+          x: origin.x + (i / Math.max(1, count - 1) - 0.5) * origin.w * 0.9,
+          y: origin.y,
+        });
+      }
+    }
+    const points = [];
+    for (let i = 0; i < count; i++) {
+      points.push(hits[Math.floor((i / count) * hits.length) % hits.length]);
+    }
+    return points;
+  }
 
   function explodeNameIntoBees(origin) {
     const name = titleEl.querySelector('.name-btn');
     if (!name || !origin) return;
 
     name.classList.add('is-exploding');
+    nameReforming = true;
     window.clearTimeout(nameRestoreTimer);
-    nameRestoreTimer = window.setTimeout(() => {
-      const again = titleEl.querySelector('.name-btn');
-      if (again) again.classList.remove('is-exploding');
-    }, reduceMotion ? 500 : 2400);
+    nameBees.length = 0;
 
-    const count = reduceMotion ? 10 : smallScreen ? 26 : 40;
+    const count = reduceMotion ? 14 : smallScreen ? 32 : 48;
+    const homes = sampleNamePoints(origin, count);
     for (let i = 0; i < count; i++) {
       const a = ((i + Math.random()) / count) * TAU;
-      const speed = (reduceMotion ? 120 : 220) + Math.random() * (reduceMotion ? 180 : 560);
+      const speed = (reduceMotion ? 140 : 240) + Math.random() * (reduceMotion ? 160 : 520);
       nameBees.push({
         x: origin.x + (Math.random() - 0.5) * origin.w * 0.7,
         y: origin.y + (Math.random() - 0.5) * origin.h * 0.55,
         vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed - 120 - Math.random() * 160,
+        vy: Math.sin(a) * speed - 100 - Math.random() * 140,
+        hx: homes[i].x,
+        hy: homes[i].y,
         facing: Math.cos(a) >= 0 ? 1 : -1,
         wing: Math.random() * TAU,
         wingV: 20 + Math.random() * 24,
-        scale: 0.22 + Math.random() * 0.48,
-        life: (reduceMotion ? 0.9 : 1.7) + Math.random() * 1.3,
+        scale: 0.22 + Math.random() * 0.42,
         age: 0,
+        phase: 'burst', // burst -> home -> settle
+        homeT: 0,
+        settleT: 0,
+        burstFor: (reduceMotion ? 0.45 : 0.85) + Math.random() * 0.35,
+        alpha: 1,
       });
     }
   }
 
+  function finishNameReform() {
+    nameBees.length = 0;
+    nameReforming = false;
+    const again = titleEl.querySelector('.name-btn');
+    if (again) again.classList.remove('is-exploding');
+  }
+
   function updateNameBees(dt) {
+    if (!nameBees.length) return;
+    let settling = 0;
     for (let i = nameBees.length - 1; i >= 0; i--) {
       const b = nameBees[i];
       b.age += dt;
-      b.vy += 260 * dt;
-      b.vx *= Math.pow(0.988, dt * 60);
-      b.vy *= Math.pow(0.995, dt * 60);
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
       b.wing += dt * b.wingV;
-      if (Math.abs(b.vx) > 18) b.facing = b.vx >= 0 ? 1 : -1;
-      if (b.age >= b.life || b.y > viewH + 80 || b.x < -80 || b.x > viewW + 80) {
-        nameBees.splice(i, 1);
+
+      if (b.phase === 'burst') {
+        b.vy += 220 * dt;
+        b.vx *= Math.pow(0.987, dt * 60);
+        b.vy *= Math.pow(0.994, dt * 60);
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (Math.abs(b.vx) > 18) b.facing = b.vx >= 0 ? 1 : -1;
+        if (b.age >= b.burstFor) {
+          b.phase = 'home';
+          b.homeT = 0;
+          b.fromX = b.x;
+          b.fromY = b.y;
+        }
+      } else if (b.phase === 'home') {
+        b.homeT += dt;
+        const u = easeInOutCubic(b.homeT / (reduceMotion ? 0.55 : 1.15));
+        b.x = lerp(b.fromX, b.hx, u);
+        b.y = lerp(b.fromY, b.hy, u);
+        b.facing = b.hx >= b.fromX ? 1 : -1;
+        b.scale = lerp(b.scale, 0.28, 0.04);
+        if (u >= 1) {
+          b.phase = 'settle';
+          b.settleT = 0;
+          b.x = b.hx;
+          b.y = b.hy;
+        }
+      } else {
+        b.settleT += dt;
+        settling += 1;
+        // Soft hover while the letters hold, then fade as the name returns.
+        b.y = b.hy + Math.sin(b.settleT * 6 + b.wing) * 1.2;
+        if (b.settleT > (reduceMotion ? 0.15 : 0.45)) {
+          b.alpha = 1 - (b.settleT - (reduceMotion ? 0.15 : 0.45)) / 0.35;
+        }
       }
+    }
+
+    if (nameReforming && settling === nameBees.length && nameBees.every((b) => b.alpha <= 0)) {
+      finishNameReform();
     }
   }
 
   function drawNameBees() {
     for (const b of nameBees) {
-      let fade = 1;
-      if (b.age < 0.08) fade = b.age / 0.08;
-      else if (b.age > b.life - 0.5) fade = (b.life - b.age) / 0.5;
+      let fade = b.alpha;
+      if (b.phase === 'burst' && b.age < 0.08) fade *= b.age / 0.08;
       drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, fade);
     }
   }
@@ -1172,6 +1265,8 @@
       // The name can still explode into bees before the main bee arrives.
       updateNameBees(dt);
       drawNameBees();
+      updateBoss(dt);
+      drawBoss();
       return;
     }
     bee.visible = true;
@@ -1223,6 +1318,8 @@
     drawBeeTrail(dt);
     updateNameBees(dt);
     drawNameBees();
+    updateBoss(dt);
+    drawBoss();
     if (bee.visible) {
       drawBeeBody(bee.x, bee.y, bee.facing, bee.wing, smallScreen ? 0.92 : 1.05);
     }
@@ -1304,6 +1401,184 @@
     closeMissDialog();
     // Wait a beat so the dialog is gone, then burst the name into bees.
     window.requestAnimationFrame(() => explodeNameIntoBees(origin));
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Boss bee: scroll down for "click me", then tap down a giant bee once
+   * ------------------------------------------------------------------ */
+
+  const bossZone = document.getElementById('boss-zone');
+  const bossSummon = document.getElementById('boss-summon');
+  const bossHud = document.getElementById('boss-hud');
+  const bossFill = document.getElementById('boss-fill');
+  const bossHealthText = document.getElementById('boss-health-text');
+  const bossHit = document.getElementById('boss-hit');
+
+  const boss = {
+    active: false,
+    used: false, // once per page load — never respawns until refresh
+    hp: 0,
+    maxHp: smallScreen ? 28 : 40,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    wing: 0,
+    scale: smallScreen ? 2.4 : 3.2,
+    flash: 0,
+    shake: 0,
+  };
+
+  const bossBurst = []; // bees that fly out when the boss dies
+
+  function setBossHud() {
+    const ratio = boss.maxHp ? boss.hp / boss.maxHp : 0;
+    bossFill.style.transform = `scaleX(${Math.max(0, ratio)})`;
+    bossHealthText.textContent = `Boss bee health ${Math.max(0, boss.hp)} of ${boss.maxHp}`;
+    if (boss.hp <= 0) {
+      bossHud.hidden = true;
+    }
+  }
+
+  function spawnBoss() {
+    if (boss.used || boss.active) return;
+    boss.used = true;
+    boss.active = true;
+    boss.hp = boss.maxHp;
+    boss.x = viewW * 0.5;
+    boss.y = Math.min(viewH * 0.42, 360);
+    boss.vx = 90;
+    boss.vy = 0;
+    boss.flash = 0;
+    boss.shake = 0;
+    bossSummon.hidden = true;
+    bossSummon.classList.remove('is-visible');
+    bossHud.hidden = false;
+    bossHit.hidden = false;
+    setBossHud();
+    // Scroll up a little so the fight is on screen.
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+
+  function defeatBoss() {
+    boss.active = false;
+    boss.hp = 0;
+    bossHit.hidden = true;
+    bossHud.hidden = true;
+    setBossHud();
+
+    const count = reduceMotion ? 18 : smallScreen ? 36 : 55;
+    for (let i = 0; i < count; i++) {
+      const a = ((i + Math.random()) / count) * TAU;
+      const speed = 180 + Math.random() * 640;
+      bossBurst.push({
+        x: boss.x,
+        y: boss.y,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 80,
+        facing: Math.cos(a) >= 0 ? 1 : -1,
+        wing: Math.random() * TAU,
+        wingV: 18 + Math.random() * 22,
+        scale: 0.3 + Math.random() * 0.55,
+        age: 0,
+        life: 1.4 + Math.random() * 1.4,
+      });
+    }
+  }
+
+  function hitBoss() {
+    if (!boss.active || boss.hp <= 0) return;
+    boss.hp -= 1;
+    boss.flash = 0.18;
+    boss.shake = 10;
+    boss.vx += (Math.random() - 0.5) * 420;
+    boss.vy -= 80 + Math.random() * 120;
+    setBossHud();
+    if (boss.hp <= 0) defeatBoss();
+  }
+
+  function updateBoss(dt) {
+    // Summon button visibility while scrolling.
+    if (!boss.used && bossSummon && !bossSummon.hidden) {
+      const rect = bossZone.getBoundingClientRect();
+      const onScreen = rect.top < viewH * 0.85 && rect.bottom > viewH * 0.15;
+      bossSummon.classList.toggle('is-visible', onScreen);
+    }
+
+    if (boss.active) {
+      boss.wing += dt * 26;
+      boss.flash = Math.max(0, boss.flash - dt);
+      boss.shake = Math.max(0, boss.shake - dt * 28);
+      boss.vy += Math.sin(performance.now() / 420) * 8 * dt;
+      boss.x += boss.vx * dt;
+      boss.y += boss.vy * dt;
+      boss.vy *= Math.pow(0.92, dt * 60);
+
+      const pad = 70;
+      if (boss.x < pad) {
+        boss.x = pad;
+        boss.vx = Math.abs(boss.vx);
+      } else if (boss.x > viewW - pad) {
+        boss.x = viewW - pad;
+        boss.vx = -Math.abs(boss.vx);
+      }
+      if (boss.y < pad) {
+        boss.y = pad;
+        boss.vy = Math.abs(boss.vy) * 0.4;
+      } else if (boss.y > viewH - pad) {
+        boss.y = viewH - pad;
+        boss.vy = -Math.abs(boss.vy) * 0.4;
+      }
+      if (Math.abs(boss.vx) < 40) boss.vx = 70 * (boss.facing >= 0 ? 1 : -1);
+      boss.facing = boss.vx >= 0 ? 1 : -1;
+
+      const jx = (Math.random() - 0.5) * boss.shake;
+      const jy = (Math.random() - 0.5) * boss.shake;
+      bossHit.style.transform = `translate(${boss.x + jx}px, ${boss.y + jy}px)`;
+    }
+
+    for (let i = bossBurst.length - 1; i >= 0; i--) {
+      const b = bossBurst[i];
+      b.age += dt;
+      b.vy += 240 * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.wing += dt * b.wingV;
+      if (Math.abs(b.vx) > 16) b.facing = b.vx >= 0 ? 1 : -1;
+      if (b.age >= b.life) bossBurst.splice(i, 1);
+    }
+  }
+
+  function drawBoss() {
+    if (boss.active) {
+      const jx = (Math.random() - 0.5) * boss.shake;
+      const jy = (Math.random() - 0.5) * boss.shake;
+      const alpha = boss.flash > 0 ? 0.55 + Math.random() * 0.45 : 1;
+      drawBeeBody(boss.x + jx, boss.y + jy, boss.facing, boss.wing, boss.scale, alpha);
+    }
+    for (const b of bossBurst) {
+      let fade = 1;
+      if (b.age < 0.08) fade = b.age / 0.08;
+      else if (b.age > b.life - 0.45) fade = (b.life - b.age) / 0.45;
+      drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, fade);
+    }
+  }
+
+  function bindBoss() {
+    // Start hidden; reveal when the scroll zone is reached.
+    bossSummon.hidden = false;
+    bossSummon.classList.remove('is-visible');
+
+    bossSummon.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      spawnBoss();
+    });
+
+    bossHit.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      hitBoss();
+    });
   }
 
   function bindMissPrompt() {
@@ -1733,6 +2008,7 @@
     bindDrag();
     bindBee();
     bindMissPrompt();
+    bindBoss();
 
     startTime = performance.now();
     lastFrame = startTime;

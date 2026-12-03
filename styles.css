@@ -552,3 +552,126 @@ h1 em {
     animation: none;
   }
 }
+
+
+/* Extra room below the page so you can scroll to the surprise. */
+.boss-zone {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 70vh;
+  padding: 48px 20px 96px;
+}
+
+.boss-summon {
+  appearance: none;
+  min-width: min(86vw, 22rem);
+  padding: 1.15rem 2rem 1.25rem;
+  border: 1px solid rgba(255, 173, 196, 0.35);
+  border-radius: 999px;
+  background: linear-gradient(100deg, #ff9db5, #ff6f91);
+  color: #2a0f18;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(1.6rem, 6vw, 2.4rem);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(28px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 480ms ease, transform 480ms ease, box-shadow 200ms ease;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+
+.boss-summon.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.boss-summon:hover {
+  box-shadow: 0 22px 60px rgba(255, 110, 150, 0.28);
+}
+
+.boss-summon:focus-visible {
+  outline: 2px dashed var(--rose);
+  outline-offset: 5px;
+}
+
+.boss-summon[hidden] {
+  display: none;
+}
+
+.boss-hud {
+  position: fixed;
+  left: 50%;
+  top: max(18px, env(safe-area-inset-top));
+  z-index: 6;
+  width: min(90vw, 22rem);
+  transform: translateX(-50%);
+  padding: 0.7rem 0.9rem 0.85rem;
+  border: 1px solid rgba(255, 173, 196, 0.25);
+  border-radius: 1rem;
+  background: rgba(14, 7, 12, 0.82);
+  backdrop-filter: blur(6px);
+  color: var(--ink);
+  text-align: center;
+  font-family: var(--serif);
+}
+
+.boss-hud[hidden] {
+  display: none;
+}
+
+.boss-hud__label {
+  margin-bottom: 0.45rem;
+  font-style: italic;
+  font-size: 0.95rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.boss-hud__bar {
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.boss-hud__fill {
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff6f91, #ffd27a);
+  transform-origin: left center;
+  transition: transform 80ms linear;
+}
+
+.boss-hit {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 220px;
+  height: 220px;
+  margin: -110px 0 0 -110px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.boss-hit[hidden] {
+  display: none;
+}
+
+.boss-hit:focus-visible {
+  outline: 2px dashed var(--rose);
+  outline-offset: -10px;
+}

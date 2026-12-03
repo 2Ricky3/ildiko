@@ -39,6 +39,19 @@
     </section>
   </main>
 
+  <section class="boss-zone" id="boss-zone" aria-label="A surprise further down">
+    <button type="button" class="boss-summon" id="boss-summon" hidden>click me</button>
+  </section>
+
+  <div class="boss-hud" id="boss-hud" hidden>
+    <div class="boss-hud__label">boss bee</div>
+    <div class="boss-hud__bar" aria-hidden="true">
+      <div class="boss-hud__fill" id="boss-fill"></div>
+    </div>
+    <div class="sr-only" id="boss-health-text" aria-live="polite"></div>
+  </div>
+  <button type="button" class="boss-hit" id="boss-hit" aria-label="Tap the boss bee" hidden></button>
+
   <noscript>
     <p class="noscript">The bouquet and the countdown need JavaScript to bloom.</p>
   </noscript>
