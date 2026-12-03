@@ -1463,6 +1463,7 @@
   const titleBees = []; // bees that linger around the title after victory
   const floatCards = []; // countdown cards drifting in zero-g
   let cardsZeroG = false;
+  let bossButtonMode = 'summon'; // summon | revert
 
   function setBossHud() {
     const ratio = boss.maxHp ? boss.hp / boss.maxHp : 0;
@@ -1574,38 +1575,214 @@
       card.el.style.top = `${r.top}px`;
       card.el.style.width = `${r.width}px`;
       card.el.style.height = `${r.height}px`;
-      floatCards.push({
+      const f = {
         el: card.el,
+        card,
+        homeX: r.left,
+        homeY: r.top,
+        w: r.width,
+        h: r.height,
         x: r.left,
         y: r.top,
         vx: (Math.random() - 0.5) * 120,
         vy: (Math.random() - 0.5) * 120,
         rot: (Math.random() - 0.5) * 18,
         vr: (Math.random() - 0.5) * 50,
-      });
+        dragging: false,
+        pointerId: null,
+        moved: 0,
+        samples: [],
+      };
+      floatCards.push(f);
+      bindFloatCardDrag(f);
+    }
+  }
+
+  function bindFloatCardDrag(f) {
+    f.el.addEventListener('pointerdown', (ev) => {
+      if (!cardsZeroG) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      f.dragging = true;
+      f.pointerId = ev.pointerId;
+      f.moved = 0;
+      f.samples = [{ x: ev.clientX, y: ev.clientY, t: performance.now() }];
+      f.vx = 0;
+      f.vy = 0;
+      f.el.classList.add('is-dragging');
+      f.el.style.zIndex = '12';
+      if (f.el.setPointerCapture) f.el.setPointerCapture(ev.pointerId);
+    });
+
+    f.el.addEventListener('pointermove', (ev) => {
+      if (!f.dragging || ev.pointerId !== f.pointerId) return;
+      const dx = ev.clientX - (f.samples.length ? f.samples[f.samples.length - 1].x : ev.clientX);
+      const dy = ev.clientY - (f.samples.length ? f.samples[f.samples.length - 1].y : ev.clientY);
+      f.moved += Math.hypot(dx, dy);
+      f.x += dx;
+      f.y += dy;
+      f.samples.push({ x: ev.clientX, y: ev.clientY, t: performance.now() });
+      if (f.samples.length > 6) f.samples.shift();
+      f.el.style.left = `${f.x}px`;
+      f.el.style.top = `${f.y}px`;
+      f.el.style.transform = `rotate(${f.rot}deg)`;
+    });
+
+    const endDrag = (ev) => {
+      if (!f.dragging || (ev && ev.pointerId !== f.pointerId)) return;
+      f.dragging = false;
+      f.pointerId = null;
+      f.el.classList.remove('is-dragging');
+      f.el.style.zIndex = '';
+
+      // Fling from recent pointer samples.
+      const samples = f.samples;
+      if (samples.length >= 2) {
+        const latest = samples[samples.length - 1];
+        let earlier = samples[0];
+        for (let i = samples.length - 2; i >= 0; i--) {
+          if (latest.t - samples[i].t >= 32) {
+            earlier = samples[i];
+            break;
+          }
+        }
+        const dt = Math.max(16, latest.t - earlier.t) / 1000;
+        f.vx = clamp((latest.x - earlier.x) / dt, -900, 900);
+        f.vy = clamp((latest.y - earlier.y) / dt, -900, 900);
+        f.vr += (Math.random() - 0.5) * 30;
+      }
+    };
+
+    f.el.addEventListener('pointerup', endDrag);
+    f.el.addEventListener('pointercancel', endDrag);
+  }
+
+  function resolveFloatCollisions() {
+    for (let i = 0; i < floatCards.length; i++) {
+      const a = floatCards[i];
+      for (let j = i + 1; j < floatCards.length; j++) {
+        const b = floatCards[j];
+        const ax = a.x + a.w / 2;
+        const ay = a.y + a.h / 2;
+        const bx = b.x + b.w / 2;
+        const by = b.y + b.h / 2;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const minDistX = (a.w + b.w) * 0.5 * 0.92;
+        const minDistY = (a.h + b.h) * 0.5 * 0.92;
+        if (Math.abs(dx) >= minDistX || Math.abs(dy) >= minDistY) continue;
+
+        // Push apart along the shallow overlap axis.
+        const overlapX = minDistX - Math.abs(dx);
+        const overlapY = minDistY - Math.abs(dy);
+        let nx = 0;
+        let ny = 0;
+        if (overlapX < overlapY) {
+          nx = dx === 0 ? 1 : Math.sign(dx);
+          const push = overlapX / 2 + 0.5;
+          if (!a.dragging) a.x -= nx * push;
+          if (!b.dragging) b.x += nx * push;
+        } else {
+          ny = dy === 0 ? 1 : Math.sign(dy);
+          const push = overlapY / 2 + 0.5;
+          if (!a.dragging) a.y -= ny * push;
+          if (!b.dragging) b.y += ny * push;
+        }
+
+        // Exchange a bit of velocity so they bounce / shove each other.
+        const rvx = a.vx - b.vx;
+        const rvy = a.vy - b.vy;
+        const sepX = nx || (dx === 0 ? 0 : Math.sign(dx));
+        const sepY = ny || (dy === 0 ? 0 : Math.sign(dy));
+        const impact = rvx * sepX + rvy * sepY;
+        if (impact < 0) {
+          const bounce = 1.35;
+          const impulse = (-impact * bounce) / 2;
+          if (!a.dragging) {
+            a.vx += impulse * sepX;
+            a.vy += impulse * sepY;
+            a.vr += (Math.random() - 0.5) * 40;
+          }
+          if (!b.dragging) {
+            b.vx -= impulse * sepX;
+            b.vy -= impulse * sepY;
+            b.vr += (Math.random() - 0.5) * 40;
+          }
+        }
+      }
     }
   }
 
   function updateFloatCards(dt) {
     if (!cardsZeroG) return;
     for (const f of floatCards) {
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.rot += f.vr * dt;
-      // Soft wrap — anti-gravity, no floor.
-      if (f.x < -80) f.x = viewW + 40;
-      if (f.x > viewW + 80) f.x = -40;
-      if (f.y < -80) f.y = viewH + 40;
-      if (f.y > viewH + 80) f.y = -40;
-      // Gentle drift changes.
-      f.vx += (Math.random() - 0.5) * 40 * dt;
-      f.vy += (Math.random() - 0.5) * 40 * dt;
-      f.vx = clamp(f.vx, -160, 160);
-      f.vy = clamp(f.vy, -160, 160);
+      if (!f.dragging) {
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+        f.rot += f.vr * dt;
+        // Soft wrap — anti-gravity, no floor.
+        if (f.x < -80) f.x = viewW + 40;
+        if (f.x > viewW + 80) f.x = -40;
+        if (f.y < -80) f.y = viewH + 40;
+        if (f.y > viewH + 80) f.y = -40;
+        // Gentle drift changes.
+        f.vx += (Math.random() - 0.5) * 30 * dt;
+        f.vy += (Math.random() - 0.5) * 30 * dt;
+        f.vx *= Math.pow(0.995, dt * 60);
+        f.vy *= Math.pow(0.995, dt * 60);
+        f.vr *= Math.pow(0.99, dt * 60);
+        f.vx = clamp(f.vx, -420, 420);
+        f.vy = clamp(f.vy, -420, 420);
+      }
+    }
+
+    resolveFloatCollisions();
+
+    for (const f of floatCards) {
       f.el.style.left = `${f.x}px`;
       f.el.style.top = `${f.y}px`;
       f.el.style.transform = `rotate(${f.rot}deg)`;
     }
+  }
+
+  function restoreCardsFromZeroG() {
+    if (!cardsZeroG) return;
+    cardsZeroG = false;
+    document.body.classList.remove('zero-g');
+    for (const f of floatCards) {
+      f.dragging = false;
+      f.el.classList.remove('is-floating', 'is-dragging');
+      f.el.style.left = '';
+      f.el.style.top = '';
+      f.el.style.width = '';
+      f.el.style.height = '';
+      f.el.style.transform = '';
+      f.el.style.zIndex = '';
+    }
+    floatCards.length = 0;
+  }
+
+  function showRevertButton() {
+    bossButtonMode = 'revert';
+    bossSummon.hidden = false;
+    bossSummon.textContent = 'revert';
+    bossSummon.setAttribute('aria-label', 'Revert the page back to normal');
+    // Show it immediately if the zone is in view; otherwise wait for scroll.
+    const rect = bossZone.getBoundingClientRect();
+    const onScreen = rect.top < viewH * 0.9 && rect.bottom > 0;
+    bossSummon.classList.toggle('is-visible', onScreen);
+  }
+
+  function revertAfterBoss() {
+    if (bossButtonMode !== 'revert') return;
+    restoreCardsFromZeroG();
+    titleBees.length = 0;
+    victoryFlowers.length = 0;
+    bossBurst.length = 0;
+    bossButtonMode = 'done';
+    bossSummon.classList.remove('is-visible');
+    bossSummon.hidden = true;
+    bossSummon.textContent = 'click me';
   }
 
   function spawnBoss() {
@@ -1674,6 +1851,7 @@
     reformBouquet();
     spawnTitleBees();
     releaseCardsToZeroG();
+    showRevertButton();
   }
 
   function hitBoss() {
@@ -1690,10 +1868,14 @@
   }
 
   function updateBoss(dt) {
-    if (!boss.used && bossSummon && !bossSummon.hidden) {
-      const rect = bossZone.getBoundingClientRect();
-      const onScreen = rect.top < viewH * 0.85 && rect.bottom > viewH * 0.15;
-      bossSummon.classList.toggle('is-visible', onScreen);
+    if (bossSummon && !bossSummon.hidden && (bossButtonMode === 'summon' || bossButtonMode === 'revert')) {
+      if (bossButtonMode === 'summon' && boss.used) {
+        // hidden while fighting / before defeat handler flips to revert
+      } else {
+        const rect = bossZone.getBoundingClientRect();
+        const onScreen = rect.top < viewH * 0.85 && rect.bottom > viewH * 0.15;
+        bossSummon.classList.toggle('is-visible', onScreen);
+      }
     }
 
     if (boss.active) {
@@ -1838,7 +2020,8 @@
 
     bossSummon.addEventListener('click', (ev) => {
       ev.preventDefault();
-      spawnBoss();
+      if (bossButtonMode === 'revert') revertAfterBoss();
+      else if (bossButtonMode === 'summon') spawnBoss();
     });
 
     bossHit.addEventListener('pointerdown', (ev) => {
