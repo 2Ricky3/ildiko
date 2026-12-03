@@ -810,6 +810,9 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+    // During the secret bee storm, only bees remain on the canvas.
+    if (beeStormActive) return;
+
     // A warm halo behind the flowers / ring.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const haloY = cy - unit * (0.25 - morph * 0.05);
@@ -1293,6 +1296,8 @@
       drawNameBees();
       updateBoss(dt);
       drawBoss();
+      updateBeeStorm(dt);
+      drawBeeStorm();
       return;
     }
     bee.visible = true;
@@ -1346,7 +1351,9 @@
     drawNameBees();
     updateBoss(dt);
     drawBoss();
-    if (bee.visible) {
+    updateBeeStorm(dt);
+    drawBeeStorm();
+    if (bee.visible && !beeStormActive) {
       drawBeeBody(bee.x, bee.y, bee.facing, bee.wing, smallScreen ? 0.92 : 1.05);
     }
   }
@@ -1462,6 +1469,7 @@
   const victoryFlowers = []; // flower bursts that pop on defeat
   const titleBees = []; // bees that linger around the title after victory
   const floatCards = []; // countdown cards drifting in zero-g
+  const floatBits = []; // title letters, kickers, labels in zero-g
   let cardsZeroG = false;
   let bossButtonMode = 'summon'; // summon | revert
 
@@ -1563,11 +1571,79 @@
     }
   }
 
+  function spawnFloatBit(text, rect, opt = {}) {
+    const el = document.createElement('span');
+    el.className = opt.className || 'float-letter';
+    el.textContent = text;
+    el.style.left = `${rect.left}px`;
+    el.style.top = `${rect.top}px`;
+    el.style.fontSize = opt.fontSize || `${Math.max(14, rect.height * 0.92)}px`;
+    el.style.lineHeight = '1';
+    document.body.appendChild(el);
+    floatBits.push({
+      el,
+      x: rect.left,
+      y: rect.top,
+      vx: (Math.random() - 0.5) * 140,
+      vy: (Math.random() - 0.5) * 140,
+      rot: (Math.random() - 0.5) * 24,
+      vr: (Math.random() - 0.5) * 60,
+    });
+  }
+
+  function releaseTextToZeroG() {
+    // Title: every visible letter becomes its own floating chip.
+    const title = document.getElementById('title');
+    if (title) {
+      const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      while (walker.nextNode()) textNodes.push(walker.currentNode);
+      for (const node of textNodes) {
+        const raw = node.nodeValue || '';
+        if (!raw.trim() && raw.length === 0) continue;
+        const parent = node.parentElement;
+        const isName = !!(parent && parent.closest && parent.closest('.name-btn'));
+        // Measure via a temporary range per character.
+        for (let i = 0; i < raw.length; i++) {
+          const ch = raw[i];
+          if (ch === ' ' || ch === '\n') continue;
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const rect = range.getBoundingClientRect();
+          if (rect.width < 1 && rect.height < 1) continue;
+          spawnFloatBit(ch, rect, {
+            className: isName ? 'float-letter is-name' : 'float-letter',
+            fontSize: `${Math.max(18, rect.height)}px`,
+          });
+        }
+      }
+    }
+
+    // Kicker and unit labels as whole chips.
+    const chips = [
+      document.getElementById('kicker'),
+      ...document.querySelectorAll('.unit__label'),
+    ].filter(Boolean);
+    for (const chip of chips) {
+      const rect = chip.getBoundingClientRect();
+      if (rect.width < 2) continue;
+      spawnFloatBit(chip.textContent.trim(), rect, {
+        className: 'float-chip',
+        fontSize: getComputedStyle(chip).fontSize,
+      });
+    }
+  }
+
   function releaseCardsToZeroG() {
     if (cardsZeroG) return;
     cardsZeroG = true;
     document.body.classList.add('zero-g');
     floatCards.length = 0;
+    floatBits.length = 0;
+
+    releaseTextToZeroG();
+
     for (const card of cards) {
       const r = card.el.getBoundingClientRect();
       card.el.classList.add('is-floating');
@@ -1713,32 +1789,37 @@
     }
   }
 
+  function driftZeroGItem(f, dt, maxSpeed) {
+    if (f.dragging) return;
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.rot += f.vr * dt;
+    if (f.x < -80) f.x = viewW + 40;
+    if (f.x > viewW + 80) f.x = -40;
+    if (f.y < -80) f.y = viewH + 40;
+    if (f.y > viewH + 80) f.y = -40;
+    f.vx += (Math.random() - 0.5) * 30 * dt;
+    f.vy += (Math.random() - 0.5) * 30 * dt;
+    f.vx *= Math.pow(0.995, dt * 60);
+    f.vy *= Math.pow(0.995, dt * 60);
+    f.vr *= Math.pow(0.99, dt * 60);
+    f.vx = clamp(f.vx, -maxSpeed, maxSpeed);
+    f.vy = clamp(f.vy, -maxSpeed, maxSpeed);
+  }
+
   function updateFloatCards(dt) {
     if (!cardsZeroG) return;
-    for (const f of floatCards) {
-      if (!f.dragging) {
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
-        f.rot += f.vr * dt;
-        // Soft wrap — anti-gravity, no floor.
-        if (f.x < -80) f.x = viewW + 40;
-        if (f.x > viewW + 80) f.x = -40;
-        if (f.y < -80) f.y = viewH + 40;
-        if (f.y > viewH + 80) f.y = -40;
-        // Gentle drift changes.
-        f.vx += (Math.random() - 0.5) * 30 * dt;
-        f.vy += (Math.random() - 0.5) * 30 * dt;
-        f.vx *= Math.pow(0.995, dt * 60);
-        f.vy *= Math.pow(0.995, dt * 60);
-        f.vr *= Math.pow(0.99, dt * 60);
-        f.vx = clamp(f.vx, -420, 420);
-        f.vy = clamp(f.vy, -420, 420);
-      }
-    }
+    for (const f of floatCards) driftZeroGItem(f, dt, 420);
+    for (const f of floatBits) driftZeroGItem(f, dt, 260);
 
     resolveFloatCollisions();
 
     for (const f of floatCards) {
+      f.el.style.left = `${f.x}px`;
+      f.el.style.top = `${f.y}px`;
+      f.el.style.transform = `rotate(${f.rot}deg)`;
+    }
+    for (const f of floatBits) {
       f.el.style.left = `${f.x}px`;
       f.el.style.top = `${f.y}px`;
       f.el.style.transform = `rotate(${f.rot}deg)`;
@@ -1760,6 +1841,8 @@
       f.el.style.zIndex = '';
     }
     floatCards.length = 0;
+    for (const f of floatBits) f.el.remove();
+    floatBits.length = 0;
   }
 
   function showRevertButton() {
@@ -2012,6 +2095,91 @@
     for (const b of titleBees) {
       drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, 0.95);
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Invisible top-right hotspot: everything becomes bees for ~15 seconds
+   * ------------------------------------------------------------------ */
+
+  const beeStormHotspot = document.getElementById('bee-storm-hotspot');
+  const beeStorm = [];
+  let beeStormActive = false;
+  let beeStormTimer = 0;
+  const BEE_STORM_SECONDS = 15;
+
+  function startBeeStorm() {
+    if (beeStormActive) return;
+    beeStormActive = true;
+    beeStormTimer = 0;
+    document.body.classList.add('bee-storm');
+    beeStormHotspot.disabled = true;
+
+    const count = reduceMotion ? 60 : smallScreen ? 110 : 180;
+    beeStorm.length = 0;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const speed = 30 + Math.random() * 180;
+      beeStorm.push({
+        x: Math.random() * viewW,
+        y: Math.random() * viewH,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed,
+        facing: Math.random() < 0.5 ? 1 : -1,
+        wing: Math.random() * TAU,
+        wingV: 16 + Math.random() * 22,
+        scale: 0.3 + Math.random() * 1.05,
+        bob: Math.random() * TAU,
+        spin: 0.2 + Math.random() * 0.9,
+      });
+    }
+  }
+
+  function endBeeStorm() {
+    beeStormActive = false;
+    beeStorm.length = 0;
+    document.body.classList.remove('bee-storm');
+    beeStormHotspot.disabled = false;
+  }
+
+  function updateBeeStorm(dt) {
+    if (!beeStormActive) return;
+    beeStormTimer += dt;
+    for (const b of beeStorm) {
+      b.wing += dt * b.wingV;
+      b.bob += dt * b.spin;
+      b.vx += Math.sin(b.bob) * 18 * dt;
+      b.vy += Math.cos(b.bob * 0.7) * 18 * dt;
+      b.vx = clamp(b.vx, -220, 220);
+      b.vy = clamp(b.vy, -220, 220);
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x < -40) b.x = viewW + 20;
+      if (b.x > viewW + 40) b.x = -20;
+      if (b.y < -40) b.y = viewH + 20;
+      if (b.y > viewH + 40) b.y = -20;
+      if (Math.abs(b.vx) > 12) b.facing = b.vx >= 0 ? 1 : -1;
+    }
+    if (beeStormTimer >= BEE_STORM_SECONDS) endBeeStorm();
+  }
+
+  function drawBeeStorm() {
+    if (!beeStormActive) return;
+    // Soft fade in/out at the edges of the 15 seconds.
+    let alpha = 1;
+    if (beeStormTimer < 0.6) alpha = beeStormTimer / 0.6;
+    else if (beeStormTimer > BEE_STORM_SECONDS - 1.2) {
+      alpha = (BEE_STORM_SECONDS - beeStormTimer) / 1.2;
+    }
+    for (const b of beeStorm) {
+      drawBeeBody(b.x, b.y, b.facing, b.wing, b.scale, alpha);
+    }
+  }
+
+  function bindBeeStorm() {
+    beeStormHotspot.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      startBeeStorm();
+    });
   }
 
   function bindBoss() {
@@ -2458,6 +2626,7 @@
     bindBee();
     bindMissPrompt();
     bindBoss();
+    bindBeeStorm();
 
     startTime = performance.now();
     lastFrame = startTime;

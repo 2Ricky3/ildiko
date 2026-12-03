@@ -702,3 +702,91 @@ h1 em {
   opacity: 0.25;
   transition: opacity 500ms ease;
 }
+
+/* Tiny invisible corner — click it and the page becomes bees for a while. */
+.bee-storm-hotspot {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  right: max(6px, env(safe-area-inset-right));
+  z-index: 20;
+  width: clamp(44px, 10vw, 64px);
+  height: clamp(44px, 10vw, 64px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: default;
+  opacity: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bee-storm-hotspot:focus-visible {
+  outline: 1px dashed rgba(255, 157, 181, 0.35);
+  outline-offset: 2px;
+}
+
+body.bee-storm main,
+body.bee-storm .boss-zone,
+body.bee-storm .boss-hud,
+body.bee-storm .boss-summon,
+body.bee-storm .miss-dialog {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 420ms ease;
+}
+
+body.bee-storm .bee,
+body.bee-storm .boss-hit,
+body.bee-storm .card.is-floating,
+body.bee-storm .float-letter,
+body.bee-storm .float-chip {
+  opacity: 0;
+  pointer-events: none;
+}
+
+
+/* Individual letters / text bits drifting after the boss. */
+.float-letter,
+.float-chip {
+  position: fixed;
+  z-index: 9;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  white-space: pre;
+  will-change: transform, left, top;
+  text-shadow: 0 0 18px rgba(255, 120, 160, 0.35);
+}
+
+.float-letter {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.float-letter.is-name {
+  background: linear-gradient(100deg, #ffd9c7 0%, #ff9db5 45%, #ff6f91 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.float-chip {
+  font-family: var(--serif);
+  font-size: clamp(0.62rem, 2.2vw, 0.86rem);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.zero-g .title-block,
+.zero-g .kicker,
+.zero-g .unit__label {
+  visibility: hidden;
+}
+
+body.bee-storm .bee-storm-hotspot {
+  pointer-events: none;
+}
